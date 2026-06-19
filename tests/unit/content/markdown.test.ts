@@ -88,4 +88,26 @@ level: 9
 # Intro`),
     ).toThrow(/level/i);
   });
+
+  it("rejects boolean and array heading levels", () => {
+    expect(() =>
+      parseSectionMarkdown(`---
+sectionId: sec_1
+title: Intro
+level: true
+---
+
+# Intro`),
+    ).toThrow(/level/i);
+
+    expect(() =>
+      parseSectionMarkdown(`---
+sectionId: sec_1
+title: Intro
+level: [1]
+---
+
+# Intro`),
+    ).toThrow(/level/i);
+  });
 });

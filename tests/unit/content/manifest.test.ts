@@ -154,6 +154,9 @@ describe("content paths", () => {
     try {
       expect(() => documentRepoPath("../outside")).toThrow(/outside content root/i);
       expect(() => documentRepoPath("../../outside")).toThrow(/outside content root/i);
+      expect(() => documentRepoPath(path.join(path.dirname(tempRoot), "outside"))).toThrow(
+        /outside content root/i,
+      );
     } finally {
       if (originalContentRoot === undefined) {
         delete process.env.CONTENT_ROOT;
@@ -171,6 +174,9 @@ describe("content paths", () => {
     try {
       expect(() => sectionPath(repoPath, "../outside.md")).toThrow(/outside sections directory/i);
       expect(() => sectionPath(repoPath, "../../outside.md")).toThrow(
+        /outside sections directory/i,
+      );
+      expect(() => sectionPath(repoPath, path.join(tempRoot, "outside.md"))).toThrow(
         /outside sections directory/i,
       );
     } finally {

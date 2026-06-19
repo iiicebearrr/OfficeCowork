@@ -51,7 +51,11 @@ describe("DocumentRepo", () => {
     await expect(repo.writeFile("../outside.md", "# Outside\n")).rejects.toThrow(
       /outside repository/i,
     );
+    await expect(
+      repo.writeFile(path.join(tempRoot, "outside-absolute.md"), "# Outside\n"),
+    ).rejects.toThrow(/outside repository/i);
     await expect(readFile(path.join(tempRoot, "outside.md"), "utf8")).rejects.toThrow();
+    await expect(readFile(path.join(tempRoot, "outside-absolute.md"), "utf8")).rejects.toThrow();
   });
 
   it("merges a branch and creates an annotated tag", async () => {

@@ -11,10 +11,15 @@ export interface SectionMarkdown {
   body: string;
 }
 
+const headingLevelSchema = z.union([
+  z.number().int().min(1).max(6),
+  z.string().regex(/^[1-6]$/).transform((value) => Number(value)),
+]);
+
 const sectionFrontmatterSchema = z.object({
   sectionId: z.string().min(1),
   title: z.string().min(1),
-  level: z.coerce.number().int().min(1).max(6),
+  level: headingLevelSchema,
   sourceStyle: z.string().min(1).optional(),
 });
 
