@@ -8,9 +8,18 @@ interface LockRequestBody {
   sectionId: string;
 }
 
+const invalidLockRequestBody = {
+  error: "documentId, branchId, and sectionId are required",
+};
+
 export async function POST(request: Request) {
+  const body = parseLockRequestBody(await readJson(request));
+
+  if (!body) {
+    return NextResponse.json(invalidLockRequestBody, { status: 400 });
+  }
+
   const userId = await getDevUserId();
-  const body = await request.json() as LockRequestBody;
 
   return NextResponse.json({
     lock: {
@@ -22,4 +31,38 @@ export async function POST(request: Request) {
       expiresAt: nextLockExpiry(),
     },
   });
+}
+
+async function readJson(request: Request) {
+  try {
+    return await request.json() as unknown;
+  } catch {
+    return null;
+  }
+}
+
+function parseLockRequestBody(body: unknown): LockRequestBody | null {
+  if (!body || typeof body !== "object") {
+    return null;
+  }
+
+  const candidate = body as Record<string, unknown>;
+
+  if (
+    !isNonEmptyString(candidate.documentId)
+    || !isNonEmptyString(candidate.branchId)
+    || !isNonEmptyString(candidate.sectionId)
+  ) {
+    return null;
+  }
+
+  return {
+    documentId: candidate.documentId.trim(),
+    branchId: candidate.branchId.trim(),
+    sectionId: candidate.sectionId.trim(),
+  };
+}
+
+function isNonEmptyString(value: unknown): value is string {
+  return typeof value === "string" && value.trim().length > 0;
 }

@@ -61,5 +61,8 @@ function scopeMatches(
     return scopeId === target.branchId;
   }
 
-  return scopeId === target.sectionId;
+  return (
+    target.sectionId !== undefined
+    && scopeId === `${target.documentId}:${target.sectionId}`
+  );
 }
