@@ -2,7 +2,6 @@ import { enqueueJob } from "@/src/lib/jobs/queue";
 
 export async function requestPreviewAfterAutosave(input: {
   documentId: string;
-  branchId: string;
   sectionId: string;
   userId: string;
 }) {
@@ -11,7 +10,6 @@ export async function requestPreviewAfterAutosave(input: {
     createdByUserId: input.userId,
     payload: {
       documentId: input.documentId,
-      branchId: input.branchId,
       reason: "autosave",
       sectionId: input.sectionId,
     },
