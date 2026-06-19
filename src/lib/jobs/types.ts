@@ -7,6 +7,6 @@ export interface QueuedJob<TPayload = unknown> {
   attempts: number;
 }
 
-export type JobHandler<TPayload = unknown, TResult = unknown> = (
+export type JobHandler<TPayload = unknown> = (
   job: QueuedJob<TPayload>,
-) => TResult | Promise<TResult>;
+) => Promise<unknown>;

@@ -25,4 +25,11 @@ describe("job runner", () => {
       attempts: 0,
     })).rejects.toThrow("No handler registered for job type docx_import");
   });
+
+  it("requires handlers to return promises", () => {
+    const runner = createJobRunner();
+
+    // @ts-expect-error Job handlers must be async.
+    runner.register("preview_build", (job) => ({ ok: true, id: job.id }));
+  });
 });

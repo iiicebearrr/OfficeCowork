@@ -4,9 +4,9 @@ export function createJobRunner() {
   const handlers = new Map<QueuedJob["type"], JobHandler>();
 
   return {
-    register<TPayload = unknown, TResult = unknown>(
+    register<TPayload = unknown>(
       type: QueuedJob<TPayload>["type"],
-      handler: JobHandler<TPayload, TResult>,
+      handler: JobHandler<TPayload>,
     ) {
       handlers.set(type, handler as JobHandler);
     },
