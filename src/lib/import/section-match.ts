@@ -28,9 +28,8 @@ export function matchImportedSections(input: {
       };
     }
 
-    const importedTitlePath = normalizeTitlePath(importedSection.titlePath);
     const byTitlePath = input.current.find(
-      (section) => normalizeTitlePath(section.titlePath) === importedTitlePath,
+      (section) => titlePathsEqual(section.titlePath, importedSection.titlePath),
     );
 
     if (byTitlePath) {
@@ -49,6 +48,6 @@ export function matchImportedSections(input: {
   });
 }
 
-function normalizeTitlePath(titlePath: string[]) {
-  return titlePath.join(" / ").toLowerCase();
+function titlePathsEqual(left: string[], right: string[]) {
+  return left.length === right.length && left.every((segment, index) => segment === right[index]);
 }

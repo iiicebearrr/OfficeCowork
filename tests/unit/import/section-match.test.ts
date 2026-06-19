@@ -31,6 +31,32 @@ describe("matchImportedSections", () => {
     });
   });
 
+  it("does not match title paths that only differ by case", () => {
+    const result = matchImportedSections({
+      current: [{ id: "sec_1", title: "Details", titlePath: ["Intro", "Details"], index: 0 }],
+      imported: [{ id: "imported_1", title: "details", titlePath: ["Intro", "details"], index: 0 }],
+    });
+
+    expect(result[0]).toMatchObject({
+      currentSectionId: null,
+      importedSectionId: "imported_1",
+      reason: "unmatched",
+    });
+  });
+
+  it("does not match title paths with different array boundaries", () => {
+    const result = matchImportedSections({
+      current: [{ id: "sec_1", title: "Details", titlePath: ["Intro / Details"], index: 0 }],
+      imported: [{ id: "imported_1", title: "Details", titlePath: ["Intro", "Details"], index: 0 }],
+    });
+
+    expect(result[0]).toMatchObject({
+      currentSectionId: null,
+      importedSectionId: "imported_1",
+      reason: "unmatched",
+    });
+  });
+
   it("marks imported sections without id or title path matches as unmatched", () => {
     const result = matchImportedSections({
       current: [{ id: "sec_1", title: "Intro", titlePath: ["Intro"], index: 0 }],
