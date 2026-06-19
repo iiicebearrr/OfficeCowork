@@ -1,0 +1,321 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum PermissionAction {
+  view
+  comment
+  edit
+  review
+  merge
+  admin
+}
+
+enum PermissionScope {
+  document
+  branch
+  section
+}
+
+enum BranchStatus {
+  active
+  review
+  merged
+  conflict
+  closed
+}
+
+enum JobType {
+  docx_import
+  preview_build
+  git_checkpoint
+  git_merge
+  agent_section_diff
+  docx_compare
+}
+
+enum JobStatus {
+  queued
+  running
+  succeeded
+  failed
+}
+
+model Organization {
+  id              String           @id @default(cuid())
+  name            String
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+  teams           Team[]
+  documents       Document[]
+  permissionGrants PermissionGrant[]
+  agentProviders  AgentProvider[]
+  agents          Agent[]
+  auditEvents     AuditEvent[]
+}
+
+model Team {
+  id              String           @id @default(cuid())
+  organizationId  String
+  organization    Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  name            String
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+  memberships     TeamMembership[]
+
+  @@index([organizationId])
+}
+
+model User {
+  id              String           @id
+  email           String           @unique
+  name            String
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+  memberships     TeamMembership[]
+  ownedBranches   Branch[]
+  createdJobs     Job[]
+  auditEvents     AuditEvent[]
+}
+
+model TeamMembership {
+  id        String   @id @default(cuid())
+  teamId    String
+  userId    String
+  role      String   @default("member")
+  createdAt DateTime @default(now())
+  team      Team     @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([teamId, userId])
+  @@index([userId])
+}
+
+model Document {
+  id              String           @id @default(cuid())
+  organizationId  String
+  organization    Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  title           String
+  repoPath        String
+  createdByUserId String?
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+  sections        Section[]
+  branches        Branch[]
+  reviews         Review[]
+  tags            VersionTag[]
+  imports         ImportSession[]
+  jobs            Job[]
+  auditEvents     AuditEvent[]
+
+  @@index([organizationId])
+}
+
+model Section {
+  id          String   @id @default(cuid())
+  documentId  String
+  document    Document @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  sectionId   String
+  title       String
+  level       Int
+  filename    String
+  titlePath   Json
+  orderIndex  Int
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@unique([documentId, sectionId])
+  @@index([documentId])
+}
+
+model Branch {
+  id          String       @id @default(cuid())
+  documentId  String
+  document    Document     @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  name        String
+  ownerUserId String
+  owner       User         @relation(fields: [ownerUserId], references: [id])
+  baseCommit  String
+  headCommit  String?
+  status      BranchStatus @default(active)
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+  locks       SectionLock[]
+  reviews     Review[]
+  imports     ImportSession[]
+
+  @@unique([documentId, name])
+  @@index([documentId])
+  @@index([ownerUserId])
+  @@index([status])
+}
+
+model SectionLock {
+  id              String   @id @default(cuid())
+  documentId      String
+  branchId        String
+  branch          Branch   @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  sectionId       String
+  userId          String
+  status          String   @default("active")
+  expiresAt       DateTime
+  lastHeartbeatAt DateTime @default(now())
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@index([documentId, sectionId, status])
+  @@index([branchId])
+  @@index([userId])
+}
+
+model PermissionGrant {
+  id             String           @id @default(cuid())
+  organizationId String
+  organization   Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  principalType  String
+  principalId    String
+  action         PermissionAction
+  scope          PermissionScope
+  scopeId        String
+  createdAt      DateTime         @default(now())
+
+  @@index([organizationId])
+  @@index([principalType, principalId])
+  @@index([scope, scopeId])
+}
+
+model Job {
+  id              String      @id @default(cuid())
+  documentId      String?
+  document        Document?   @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  type            JobType
+  status          JobStatus   @default(queued)
+  payload         Json
+  result          Json?
+  error           String?
+  attempts        Int         @default(0)
+  createdByUserId String?
+  createdByUser   User?       @relation(fields: [createdByUserId], references: [id])
+  createdAt       DateTime    @default(now())
+  updatedAt       DateTime    @updatedAt
+  startedAt       DateTime?
+  finishedAt      DateTime?
+
+  @@index([documentId])
+  @@index([status])
+  @@index([type, status])
+}
+
+model Review {
+  id                String    @id @default(cuid())
+  documentId        String
+  document          Document  @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  branchId          String
+  branch            Branch    @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  requestedByUserId String
+  reviewerUserId    String?
+  status            String    @default("open")
+  changedSections   Json?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+  mergedAt          DateTime?
+
+  @@index([documentId])
+  @@index([branchId])
+  @@index([status])
+}
+
+model VersionTag {
+  id              String   @id @default(cuid())
+  documentId      String
+  document        Document @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  tagName         String
+  commitHash      String
+  createdByUserId String
+  releaseNotes    String?
+  createdAt       DateTime @default(now())
+
+  @@unique([documentId, tagName])
+  @@index([documentId])
+}
+
+model AgentProvider {
+  id             String       @id @default(cuid())
+  organizationId String
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  type           String
+  name           String
+  baseUrl        String
+  model          String
+  secretRef      String
+  defaultParams  Json?
+  enabled        Boolean      @default(true)
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+  agents         Agent[]
+
+  @@index([organizationId])
+}
+
+model Agent {
+  id                  String        @id @default(cuid())
+  organizationId      String
+  organization        Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  providerId          String
+  provider            AgentProvider @relation(fields: [providerId], references: [id])
+  name                String
+  purpose             String
+  systemPrompt        String
+  toolPermissions     Json
+  defaultReviewPolicy String        @default("user_accepts_diff")
+  enabled             Boolean       @default(true)
+  createdAt           DateTime      @default(now())
+  updatedAt           DateTime      @updatedAt
+
+  @@index([organizationId])
+  @@index([providerId])
+}
+
+model AuditEvent {
+  id             String        @id @default(cuid())
+  organizationId String?
+  organization   Organization? @relation(fields: [organizationId], references: [id], onDelete: SetNull)
+  documentId     String?
+  document       Document?     @relation(fields: [documentId], references: [id], onDelete: SetNull)
+  userId         String?
+  user           User?         @relation(fields: [userId], references: [id], onDelete: SetNull)
+  action         String
+  entityType     String
+  entityId       String
+  metadata       Json
+  createdAt      DateTime      @default(now())
+
+  @@index([organizationId])
+  @@index([documentId])
+  @@index([userId])
+  @@index([action])
+}
+
+model ImportSession {
+  id               String   @id @default(cuid())
+  documentId       String
+  document         Document @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  branchId         String
+  branch           Branch   @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  uploadedByUserId String
+  status           String   @default("uploaded")
+  sourceFilename   String
+  snapshotPath     String?
+  comparison       Json?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  @@index([documentId])
+  @@index([branchId])
+  @@index([status])
+}
