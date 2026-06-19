@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canAcquireLock, isLockExpired } from "@/src/lib/sections/locks";
+import { canAcquireLock, isLockExpired, nextLockExpiry } from "@/src/lib/sections/locks";
 
 describe("section locks", () => {
   it("allows owner to renew the same lock", () => {
@@ -31,5 +31,11 @@ describe("section locks", () => {
       expiresAt: "2026-01-01T00:00:00.000Z",
       now: "2026-06-19T00:00:00.000Z",
     })).toBe(true);
+  });
+
+  it("defaults new locks to a 45 second expiry", () => {
+    expect(nextLockExpiry({
+      now: "2026-06-19T00:00:00.000Z",
+    })).toBe("2026-06-19T00:00:45.000Z");
   });
 });

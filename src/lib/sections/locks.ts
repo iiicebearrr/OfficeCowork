@@ -22,7 +22,7 @@ export interface NextLockExpiryInput {
   ttlMs?: number;
 }
 
-const DEFAULT_LOCK_TTL_MS = 5 * 60_000;
+const DEFAULT_LOCK_TTL_MS = 45_000;
 
 export function isLockExpired(input: IsLockExpiredInput) {
   return Date.parse(input.expiresAt) <= Date.parse(input.now);
