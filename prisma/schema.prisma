@@ -47,40 +47,46 @@ enum JobStatus {
 }
 
 model Organization {
-  id              String           @id @default(cuid())
-  name            String
-  createdAt       DateTime         @default(now())
-  updatedAt       DateTime         @updatedAt
-  teams           Team[]
-  documents       Document[]
+  id               String            @id @default(cuid())
+  name             String
+  createdAt        DateTime          @default(now())
+  updatedAt        DateTime          @updatedAt
+  teams            Team[]
+  documents        Document[]
   permissionGrants PermissionGrant[]
-  agentProviders  AgentProvider[]
-  agents          Agent[]
-  auditEvents     AuditEvent[]
+  agentProviders   AgentProvider[]
+  agents           Agent[]
+  auditEvents      AuditEvent[]
 }
 
 model Team {
-  id              String           @id @default(cuid())
-  organizationId  String
-  organization    Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  name            String
-  createdAt       DateTime         @default(now())
-  updatedAt       DateTime         @updatedAt
-  memberships     TeamMembership[]
+  id             String           @id @default(cuid())
+  organizationId String
+  organization   Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  name           String
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
+  memberships    TeamMembership[]
 
   @@index([organizationId])
 }
 
 model User {
-  id              String           @id
-  email           String           @unique
-  name            String
-  createdAt       DateTime         @default(now())
-  updatedAt       DateTime         @updatedAt
-  memberships     TeamMembership[]
-  ownedBranches   Branch[]
-  createdJobs     Job[]
-  auditEvents     AuditEvent[]
+  id                 String           @id
+  email              String           @unique
+  name               String
+  createdAt          DateTime         @default(now())
+  updatedAt          DateTime         @updatedAt
+  memberships        TeamMembership[]
+  ownedBranches      Branch[]
+  createdJobs        Job[]
+  auditEvents        AuditEvent[]
+  createdDocuments   Document[]       @relation("DocumentCreator")
+  sectionLocks       SectionLock[]    @relation("SectionLockUser")
+  requestedReviews   Review[]         @relation("ReviewRequester")
+  reviewAssignments  Review[]         @relation("ReviewReviewer")
+  createdVersionTags VersionTag[]     @relation("VersionTagCreator")
+  uploadedImports    ImportSession[]  @relation("ImportUploader")
 }
 
 model TeamMembership {
@@ -97,14 +103,15 @@ model TeamMembership {
 }
 
 model Document {
-  id              String           @id @default(cuid())
+  id              String          @id @default(cuid())
   organizationId  String
-  organization    Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  organization    Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   title           String
   repoPath        String
   createdByUserId String?
-  createdAt       DateTime         @default(now())
-  updatedAt       DateTime         @updatedAt
+  createdBy       User?           @relation("DocumentCreator", fields: [createdByUserId], references: [id], onDelete: SetNull)
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
   sections        Section[]
   branches        Branch[]
   reviews         Review[]
@@ -114,37 +121,38 @@ model Document {
   auditEvents     AuditEvent[]
 
   @@index([organizationId])
+  @@index([createdByUserId])
 }
 
 model Section {
-  id          String   @id @default(cuid())
-  documentId  String
-  document    Document @relation(fields: [documentId], references: [id], onDelete: Cascade)
-  sectionId   String
-  title       String
-  level       Int
-  filename    String
-  titlePath   Json
-  orderIndex  Int
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  id         String   @id @default(cuid())
+  documentId String
+  document   Document @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  sectionId  String
+  title      String
+  level      Int
+  filename   String
+  titlePath  Json
+  orderIndex Int
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
 
   @@unique([documentId, sectionId])
   @@index([documentId])
 }
 
 model Branch {
-  id          String       @id @default(cuid())
+  id          String          @id @default(cuid())
   documentId  String
-  document    Document     @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  document    Document        @relation(fields: [documentId], references: [id], onDelete: Cascade)
   name        String
   ownerUserId String
-  owner       User         @relation(fields: [ownerUserId], references: [id])
+  owner       User            @relation(fields: [ownerUserId], references: [id])
   baseCommit  String
   headCommit  String?
-  status      BranchStatus @default(active)
-  createdAt   DateTime     @default(now())
-  updatedAt   DateTime     @updatedAt
+  status      BranchStatus    @default(active)
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
   locks       SectionLock[]
   reviews     Review[]
   imports     ImportSession[]
@@ -162,6 +170,7 @@ model SectionLock {
   branch          Branch   @relation(fields: [branchId], references: [id], onDelete: Cascade)
   sectionId       String
   userId          String
+  user            User     @relation("SectionLockUser", fields: [userId], references: [id], onDelete: Cascade)
   status          String   @default("active")
   expiresAt       DateTime
   lastHeartbeatAt DateTime @default(now())
@@ -190,19 +199,19 @@ model PermissionGrant {
 }
 
 model Job {
-  id              String      @id @default(cuid())
+  id              String    @id @default(cuid())
   documentId      String?
-  document        Document?   @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  document        Document? @relation(fields: [documentId], references: [id], onDelete: Cascade)
   type            JobType
-  status          JobStatus   @default(queued)
+  status          JobStatus @default(queued)
   payload         Json
   result          Json?
   error           String?
-  attempts        Int         @default(0)
+  attempts        Int       @default(0)
   createdByUserId String?
-  createdByUser   User?       @relation(fields: [createdByUserId], references: [id])
-  createdAt       DateTime    @default(now())
-  updatedAt       DateTime    @updatedAt
+  createdByUser   User?     @relation(fields: [createdByUserId], references: [id])
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
   startedAt       DateTime?
   finishedAt      DateTime?
 
@@ -218,7 +227,9 @@ model Review {
   branchId          String
   branch            Branch    @relation(fields: [branchId], references: [id], onDelete: Cascade)
   requestedByUserId String
+  requestedBy       User      @relation("ReviewRequester", fields: [requestedByUserId], references: [id], onDelete: Restrict)
   reviewerUserId    String?
+  reviewer          User?     @relation("ReviewReviewer", fields: [reviewerUserId], references: [id], onDelete: SetNull)
   status            String    @default("open")
   changedSections   Json?
   createdAt         DateTime  @default(now())
@@ -227,6 +238,8 @@ model Review {
 
   @@index([documentId])
   @@index([branchId])
+  @@index([requestedByUserId])
+  @@index([reviewerUserId])
   @@index([status])
 }
 
@@ -237,11 +250,13 @@ model VersionTag {
   tagName         String
   commitHash      String
   createdByUserId String
+  createdBy       User     @relation("VersionTagCreator", fields: [createdByUserId], references: [id], onDelete: Restrict)
   releaseNotes    String?
   createdAt       DateTime @default(now())
 
   @@unique([documentId, tagName])
   @@index([documentId])
+  @@index([createdByUserId])
 }
 
 model AgentProvider {
@@ -308,6 +323,7 @@ model ImportSession {
   branchId         String
   branch           Branch   @relation(fields: [branchId], references: [id], onDelete: Cascade)
   uploadedByUserId String
+  uploadedBy       User     @relation("ImportUploader", fields: [uploadedByUserId], references: [id], onDelete: Restrict)
   status           String   @default("uploaded")
   sourceFilename   String
   snapshotPath     String?
@@ -317,5 +333,6 @@ model ImportSession {
 
   @@index([documentId])
   @@index([branchId])
+  @@index([uploadedByUserId])
   @@index([status])
 }
