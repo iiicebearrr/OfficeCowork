@@ -34,8 +34,12 @@ describe("section locks", () => {
   });
 
   it("defaults new locks to a 45 second expiry", () => {
-    expect(nextLockExpiry({
-      now: "2026-06-19T00:00:00.000Z",
-    })).toBe("2026-06-19T00:00:45.000Z");
+    expect(nextLockExpiry(new Date("2026-06-19T00:00:00.000Z")))
+      .toBe("2026-06-19T00:00:45.000Z");
+  });
+
+  it("uses an explicit ttl for new lock expiry", () => {
+    expect(nextLockExpiry(new Date("2026-06-19T00:00:00.000Z"), 10_000))
+      .toBe("2026-06-19T00:00:10.000Z");
   });
 });
