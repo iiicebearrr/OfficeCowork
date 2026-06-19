@@ -44,4 +44,48 @@ Hello`);
     expect(serialized).not.toContain("sourceStyle");
     expect(parseSectionMarkdown(serialized).frontmatter.sourceStyle).toBeUndefined();
   });
+
+  it("rejects missing section ids", () => {
+    expect(() =>
+      parseSectionMarkdown(`---
+title: Intro
+level: 1
+---
+
+# Intro`),
+    ).toThrow(/sectionId/i);
+  });
+
+  it("rejects missing titles", () => {
+    expect(() =>
+      parseSectionMarkdown(`---
+sectionId: sec_1
+level: 1
+---
+
+# Intro`),
+    ).toThrow(/title/i);
+  });
+
+  it("rejects invalid heading levels", () => {
+    expect(() =>
+      parseSectionMarkdown(`---
+sectionId: sec_1
+title: Intro
+level: not-a-number
+---
+
+# Intro`),
+    ).toThrow(/level/i);
+
+    expect(() =>
+      parseSectionMarkdown(`---
+sectionId: sec_1
+title: Intro
+level: 9
+---
+
+# Intro`),
+    ).toThrow(/level/i);
+  });
 });

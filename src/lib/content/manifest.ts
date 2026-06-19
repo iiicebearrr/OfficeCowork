@@ -63,6 +63,14 @@ function rebuildTitlePaths(sections: SectionManifestEntry[]) {
   const titleStack: string[] = [];
 
   return sections.map((section) => {
+    const nextAllowedLevel = titleStack.length + 1;
+
+    if (section.level > nextAllowedLevel) {
+      throw new Error(
+        `Section "${section.title}" skips heading level ${nextAllowedLevel} to ${section.level}`,
+      );
+    }
+
     titleStack[section.level - 1] = section.title;
     titleStack.length = section.level;
 

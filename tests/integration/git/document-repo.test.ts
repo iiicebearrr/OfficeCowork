@@ -1,6 +1,7 @@
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import simpleGit from "simple-git";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { DocumentRepo } from "@/src/lib/git/document-repo";
 
@@ -42,8 +43,20 @@ describe("DocumentRepo", () => {
     );
   });
 
+  it("rejects file writes outside the document repository", async () => {
+    const repoPath = path.join(tempRoot, "doc_1");
+    const repo = new DocumentRepo(repoPath);
+    await repo.init();
+
+    await expect(repo.writeFile("../outside.md", "# Outside\n")).rejects.toThrow(
+      /outside repository/i,
+    );
+    await expect(readFile(path.join(tempRoot, "outside.md"), "utf8")).rejects.toThrow();
+  });
+
   it("merges a branch and creates an annotated tag", async () => {
-    const repo = new DocumentRepo(path.join(tempRoot, "doc_1"));
+    const repoPath = path.join(tempRoot, "doc_1");
+    const repo = new DocumentRepo(repoPath);
     await repo.init();
     await repo.writeFile("document.json", JSON.stringify({ schemaVersion: 1 }, null, 2));
     await repo.commit("Initial import");
@@ -55,6 +68,14 @@ describe("DocumentRepo", () => {
     await repo.merge("user/u1/doc_1/001");
     await repo.tag("doc_1-v1", "Version 1");
 
+    const git = simpleGit(repoPath);
+    const tags = await git.tags();
+
     expect(await repo.currentBranch()).toBe("main");
+    expect(await readFile(path.join(repoPath, "sections", "0001-intro.md"), "utf8")).toBe(
+      "# Intro\n",
+    );
+    expect(tags.all).toContain("doc_1-v1");
+    await expect(git.raw(["cat-file", "-t", "doc_1-v1"])).resolves.toBe("tag\n");
   });
 });

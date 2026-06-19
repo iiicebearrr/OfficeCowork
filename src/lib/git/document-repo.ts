@@ -16,7 +16,7 @@ export class DocumentRepo {
   }
 
   async writeFile(relativePath: string, content: string | Buffer) {
-    const fullPath = path.join(this.repoPath, relativePath);
+    const fullPath = this.resolveInsideRepo(relativePath);
     await mkdir(path.dirname(fullPath), { recursive: true });
     await writeFile(fullPath, content);
   }
@@ -56,5 +56,21 @@ export class DocumentRepo {
     }
 
     return this.git;
+  }
+
+  private resolveInsideRepo(relativePath: string) {
+    const repoRoot = path.resolve(this.repoPath);
+    const target = path.resolve(repoRoot, relativePath);
+    const relativeToRepo = path.relative(repoRoot, target);
+
+    if (
+      relativeToRepo === "" ||
+      relativeToRepo.startsWith("..") ||
+      path.isAbsolute(relativeToRepo)
+    ) {
+      throw new Error("File path resolves outside repository");
+    }
+
+    return target;
   }
 }
