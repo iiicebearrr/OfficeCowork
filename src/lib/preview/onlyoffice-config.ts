@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 export interface OnlyOfficeViewConfigInput {
   documentId: string;
   branchId: string;
@@ -11,7 +13,7 @@ export function createOnlyOfficeViewConfig(input: OnlyOfficeViewConfigInput) {
     documentType: "word",
     document: {
       fileType: "docx",
-      key: `${input.documentId}-${input.branchId}-${input.revision}`.slice(0, 128),
+      key: createRevisionKey(input),
       title: input.title,
       url: input.url,
       permissions: {
@@ -28,4 +30,16 @@ export function createOnlyOfficeViewConfig(input: OnlyOfficeViewConfigInput) {
       },
     },
   };
+}
+
+function createRevisionKey(input: OnlyOfficeViewConfigInput) {
+  const tuple = [input.documentId, input.branchId, input.revision];
+  const hash = createHash("sha256")
+    .update(JSON.stringify(tuple))
+    .digest("hex")
+    .slice(0, 32);
+  const readablePrefix = tuple.join("-").replace(/[^A-Za-z0-9._=-]+/g, "_");
+  const maxPrefixLength = 128 - hash.length - 1;
+
+  return `${readablePrefix.slice(0, maxPrefixLength)}-${hash}`;
 }

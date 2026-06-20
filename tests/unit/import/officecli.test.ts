@@ -7,7 +7,7 @@ vi.mock("node:child_process", () => ({
   execFile: execFileMock,
 }));
 
-import { readDocxOutline } from "@/src/lib/import/officecli";
+import { readDocxOutline, verifyOfficeCli } from "@/src/lib/import/officecli";
 
 describe("readDocxOutline", () => {
   beforeEach(() => {
@@ -28,5 +28,21 @@ describe("readDocxOutline", () => {
     await expect(readDocxOutline("/tmp/source.docx")).rejects.toThrow(
       "curl -fsSL https://d.officecli.ai/install.sh | bash",
     );
+  });
+});
+
+describe("verifyOfficeCli", () => {
+  beforeEach(() => {
+    execFileMock.mockReset();
+  });
+
+  it("preserves non-missing-binary failures", async () => {
+    execFileMock.mockImplementation((_command, _args, callback) => {
+      callback(Object.assign(new Error("officecli license expired"), {
+        code: "EACCES",
+      }));
+    });
+
+    await expect(verifyOfficeCli()).rejects.toThrow("officecli license expired");
   });
 });

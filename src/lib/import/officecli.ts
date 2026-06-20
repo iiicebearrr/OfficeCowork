@@ -9,9 +9,7 @@ function isMissingOfficeCliError(error: unknown) {
   return (
     error instanceof Error &&
     "code" in error &&
-    error.code === "ENOENT" &&
-    "path" in error &&
-    error.path === "officecli"
+    error.code === "ENOENT"
   );
 }
 
@@ -19,8 +17,12 @@ export async function verifyOfficeCli() {
   try {
     const result = await execFileAsync("officecli", ["--version"]);
     return String(result.stdout).trim();
-  } catch {
-    throw new Error(`officecli is not installed. Install with ${installCommand}`);
+  } catch (error) {
+    if (isMissingOfficeCliError(error)) {
+      throw new Error(`officecli is not installed. Install with ${installCommand}`);
+    }
+
+    throw error;
   }
 }
 
