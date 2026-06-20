@@ -22,7 +22,7 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang={copy.locale} className={cn("font-sans", geist.variable)}>
+    <html data-scroll-behavior="smooth" lang={copy.locale} className={cn("font-sans", geist.variable)}>
       <body className="min-h-dvh bg-background text-foreground antialiased">
         <TooltipProvider>
           {children}
