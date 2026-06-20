@@ -354,7 +354,7 @@ export function DocumentManager({
   }
 
   return (
-    <div className="grid min-h-[calc(100dvh-9.5rem)] grid-cols-[minmax(320px,0.34fr)_minmax(0,0.66fr)] gap-4">
+    <div className="grid min-h-[calc(100dvh-9.5rem)] grid-cols-1 gap-4 xl:grid-cols-[minmax(320px,0.34fr)_minmax(0,0.66fr)]">
       <ContextMenu>
         <ContextMenuTrigger asChild>
           <section
@@ -413,8 +413,8 @@ export function DocumentManager({
                 {error}
               </div>
             ) : null}
-            <ScrollArea className="min-h-0 flex-1">
-              <div className="flex flex-col gap-1 p-2" role="tree" aria-label={copy.documents.fileTree}>
+            <ScrollArea className="min-h-0 flex-1 overflow-hidden">
+              <div className="flex min-w-0 flex-col gap-1 p-2" role="tree" aria-label={copy.documents.fileTree}>
                 {searchState.hasResults ? (
                   <>
                     {(state.foldersByParentId.get(null) ?? []).map((folder) => (
@@ -612,7 +612,7 @@ function FolderNode({
           <Button
             aria-label={`${folder.name} ${childCount}`}
             className={cn(
-              "h-auto w-full justify-start gap-2 px-2 py-1.5",
+              "h-auto w-full min-w-0 justify-start gap-2 overflow-hidden px-2 py-1.5",
               selected && "bg-secondary",
               dropTargetKey === folder.id && "ring-3 ring-ring/50",
             )}
@@ -628,7 +628,7 @@ function FolderNode({
             <GripVertical className="text-muted-foreground" />
             {selected ? <FolderOpen /> : <Folder />}
             <span className="min-w-0 flex-1 truncate text-left">{folder.name}</span>
-            <Badge variant="secondary">{childCount}</Badge>
+            <Badge className="hidden shrink-0 sm:inline-flex" variant="secondary">{childCount}</Badge>
           </Button>
         </ContextMenuTrigger>
         <ContextMenuContent>
@@ -717,7 +717,7 @@ function DocumentNode({
       <ContextMenuTrigger asChild>
         <Button
           aria-label={`${document.title} ${document.editableBranch?.name ?? copy.documents.none}`}
-          className={cn("h-auto w-full justify-start gap-2 px-2 py-1.5", selected && "bg-secondary", moving && "opacity-60")}
+          className={cn("h-auto w-full min-w-0 justify-start gap-2 overflow-hidden px-2 py-1.5", selected && "bg-secondary", moving && "opacity-60")}
           draggable
           onClick={() => onSelect(document.id)}
           onDragEnd={onEndDrag}
@@ -728,7 +728,9 @@ function DocumentNode({
           <GripVertical className="text-muted-foreground" />
           <FileText />
           <span className="min-w-0 flex-1 truncate text-left">{document.title}</span>
-          {document.editableBranch ? <Badge variant="secondary">{document.editableBranch.name}</Badge> : null}
+          {document.editableBranch ? (
+            <Badge className="hidden shrink-0 sm:inline-flex" variant="secondary">{document.editableBranch.name}</Badge>
+          ) : null}
         </Button>
       </ContextMenuTrigger>
       <ContextMenuContent>
@@ -783,7 +785,7 @@ function PreviewPane({
             </Link>
           </Button>
         </div>
-        <div className="grid grid-cols-4 gap-px bg-border">
+        <div className="grid grid-cols-1 gap-px bg-border sm:grid-cols-2 lg:grid-cols-4">
           <InfoCell label={copy.documents.branch} value={selectedDocument.editableBranch?.name ?? copy.documents.none} />
           <InfoCell label={copy.documents.wordCount} value={formatNumber(selectedDocument.wordCount, locale)} />
           <InfoCell label={copy.documents.sections} value={formatNumber(selectedDocument.sectionCount, locale)} />
@@ -827,7 +829,7 @@ function PreviewPane({
           </div>
         </div>
         <Separator className="my-5" />
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <InfoCell label={copy.documents.folderCountUnit} value={formatNumber(folders.length, locale)} />
           <InfoCell label={copy.documents.documentCountUnit} value={formatNumber(documents.length, locale)} />
         </div>

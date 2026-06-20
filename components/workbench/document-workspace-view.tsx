@@ -9,10 +9,12 @@ import {
   ResizablePanel,
   ResizablePanelGroup,
 } from "@/components/ui/resizable";
+import type { UiCopy } from "@/src/lib/ui/i18n";
 
 export function DocumentWorkspaceView({
   branchId,
   branchName,
+  copy,
   documentId,
   markdown,
   onChangeMarkdown,
@@ -26,6 +28,7 @@ export function DocumentWorkspaceView({
 }: {
   branchId: string;
   branchName: string;
+  copy: UiCopy["workbench"];
   documentId: string;
   markdown: string;
   onChangeMarkdown: (value: string) => void;
@@ -42,6 +45,7 @@ export function DocumentWorkspaceView({
       <ResizablePanelGroup orientation="horizontal" className="min-h-0">
         <ResizablePanel defaultSize={22} minSize={16}>
           <DocumentOutline
+            copy={copy}
             onSelectSection={onSelectSection}
             sections={sections}
             selectedSectionId={selectedSectionId}
@@ -51,6 +55,7 @@ export function DocumentWorkspaceView({
         <ResizablePanel defaultSize={40} minSize={30}>
           <MarkdownEditor
             branchId={branchName}
+            copy={copy}
             documentId={documentId}
             markdown={markdown}
             onChange={onChangeMarkdown}
@@ -63,6 +68,7 @@ export function DocumentWorkspaceView({
         <ResizablePanel defaultSize={38} minSize={28}>
           <OfficePreview
             branchId={branchId}
+            copy={copy}
             documentId={documentId}
             revision={saveStatus.checkpointCommit ?? "latest"}
             title={sectionTitle || title}

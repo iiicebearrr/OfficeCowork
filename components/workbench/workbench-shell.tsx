@@ -5,6 +5,7 @@ import { Bell, FileText, GitBranch, Menu, Search, ShieldCheck, Star, Users } fro
 import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
 import type { DocumentBranchListItem } from "@/src/lib/documents/branches";
+import type { UiCopy, UiLocale } from "@/src/lib/ui/i18n";
 import { BranchWorkspaceView } from "./branch-workspace-view";
 import { DocumentWorkspaceView } from "./document-workspace-view";
 import { StatusBar } from "./status-bar";
@@ -105,7 +106,9 @@ export interface WorkbenchShellSection {
 }
 
 export interface WorkbenchShellProps {
+  copy: UiCopy["workbench"];
   documentId: string;
+  locale: UiLocale;
   title: string;
   branch: {
     id: string;
@@ -164,7 +167,9 @@ function errorMessage(error: unknown) {
 export function WorkbenchShell({
   branch,
   branches,
+  copy,
   documentId,
+  locale,
   sections,
   selectedSectionId: initialSelectedSectionId,
   title,
@@ -245,7 +250,7 @@ export function WorkbenchShell({
     if (!sectionId) {
       setSaveStatus({
         state: "error",
-        error: "No section selected",
+        error: copy.noSectionSelected,
       });
       return;
     }
@@ -280,7 +285,7 @@ export function WorkbenchShell({
         error: errorMessage(error),
       }));
     }
-  }, [branchId, documentPath, markdown, sectionId]);
+  }, [branchId, copy.noSectionSelected, documentPath, markdown, sectionId]);
 
   useEffect(() => {
     if (saveStatus.state !== "dirty" || !sectionId) {
@@ -304,6 +309,13 @@ export function WorkbenchShell({
     };
   }, [saveStatus.state, sectionId, markdown, saveMarkdown]);
 
+  const headerActions = [
+    { icon: Search, label: copy.search },
+    { icon: Bell, label: copy.notifications },
+    { icon: Users, label: copy.collaborators },
+    { icon: ShieldCheck, label: copy.permissions },
+  ];
+
   return (
     <div className="grid h-screen overflow-hidden grid-rows-[64px_minmax(0,1fr)_34px] bg-background text-foreground">
       <header className="flex min-w-0 items-center justify-between border-b border-border bg-card px-4">
@@ -314,7 +326,7 @@ export function WorkbenchShell({
             </div>
             <span className="text-lg font-semibold text-primary">OfficeCowork</span>
           </div>
-          <Button aria-label="Toggle navigation" size="icon" title="Toggle navigation" type="button" variant="ghost">
+          <Button aria-label={copy.toggleNavigation} size="icon" title={copy.toggleNavigation} type="button" variant="ghost">
             <Menu />
           </Button>
           <div className="hidden min-w-0 items-center gap-2 md:flex">
@@ -322,23 +334,18 @@ export function WorkbenchShell({
             <Star className="text-muted-foreground" size={17} />
             <div className="ml-3 flex items-center gap-2 rounded-md border border-border bg-muted px-3 py-1.5 text-sm">
               <GitBranch size={15} className="text-muted-foreground" />
-              <span>Branch: {branch.name}</span>
+              <span>{copy.branch}: {branch.name}</span>
             </div>
           </div>
         </div>
         <div className="flex items-center gap-1 text-muted-foreground">
-          {[
-            ["Search", Search],
-            ["Notifications", Bell],
-            ["Collaborators", Users],
-            ["Permissions", ShieldCheck],
-          ].map(([label, Icon]) => (
+          {headerActions.map(({ icon: Icon, label }) => (
             <Button
-              aria-label={label as string}
+              aria-label={label}
               className="hidden sm:inline-flex"
-              key={label as string}
+              key={label}
               size="icon"
-              title={label as string}
+              title={label}
               type="button"
               variant="ghost"
             >
@@ -357,19 +364,19 @@ export function WorkbenchShell({
             <WorkspaceModeButton
               active={mode === "document"}
               icon={<FileText className="size-4" />}
-              label="当前工作文档"
+              label={copy.currentDocument}
               onClick={() => setMode("document")}
             />
             <WorkspaceModeButton
               active={mode === "branches"}
               icon={<GitBranch className="size-4" />}
-              label="分支"
+              label={copy.branches}
               onClick={() => setMode("branches")}
             />
           </div>
           <Separator />
           <div className="px-2 py-3 text-center text-[11px] text-muted-foreground">
-            Workbench
+            {copy.workbench}
           </div>
         </nav>
 
@@ -377,13 +384,14 @@ export function WorkbenchShell({
           <DocumentWorkspaceView
             branchId={branch.id}
             branchName={branch.name}
+            copy={copy}
             documentId={documentId}
             markdown={markdown}
             onChangeMarkdown={handleMarkdownChange}
             onSaveMarkdown={saveMarkdown}
             onSelectSection={selectSection}
             saveStatus={saveStatus}
-            sectionTitle={selectedSection?.title ?? "No section selected"}
+            sectionTitle={selectedSection?.title ?? copy.noSectionSelected}
             sections={sections}
             selectedSectionId={sectionId}
             title={title}
@@ -391,7 +399,9 @@ export function WorkbenchShell({
         ) : (
           <BranchWorkspaceView
             branches={branches}
+            copy={copy}
             currentBranchId={branch.id}
+            locale={locale}
             sections={sections}
           />
         )}
@@ -399,6 +409,7 @@ export function WorkbenchShell({
 
       <StatusBar
         branchId={branch.name}
+        copy={copy}
         lockStatus={lockStatus}
         onAcquireLock={acquireLock}
         saveStatus={saveStatus}

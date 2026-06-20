@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import "@testing-library/jest-dom/vitest";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WorkbenchShell } from "@/components/workbench/workbench-shell";
+import { getUiCopy } from "@/src/lib/ui/i18n";
 
 interface FetchCall {
   url: string;
@@ -52,6 +53,8 @@ function lockResponse() {
 }
 
 const workbenchProps = {
+  copy: getUiCopy("zh-CN").workbench,
+  locale: "zh-CN" as const,
   documentId: "doc_1",
   title: "Real Contract",
   branch: {
@@ -153,17 +156,17 @@ describe("WorkbenchShell", () => {
     render(<WorkbenchShell {...workbenchProps} />);
 
     expect(screen.getByRole("button", { name: "当前工作文档" })).toHaveAttribute("aria-pressed", "true");
-    expect(screen.getByText("Document Outline")).toBeInTheDocument();
+    expect(screen.getByText("目录")).toBeInTheDocument();
     expect(screen.getByLabelText("Markdown section editor")).toBeInTheDocument();
-    expect(screen.getByText("OnlyOffice Preview")).toBeInTheDocument();
+    expect(screen.getByText("OnlyOffice 预览")).toBeInTheDocument();
     expect(screen.queryByText("Agent")).not.toBeInTheDocument();
     expect(screen.queryByText("Review")).not.toBeInTheDocument();
     expect(screen.queryByText("Import Compare")).not.toBeInTheDocument();
-    expect(screen.getAllByText("Branch: draft").length).toBeGreaterThan(0);
-    expect(screen.getByText("Save: current")).toBeInTheDocument();
+    expect(screen.getAllByText("分支: draft").length).toBeGreaterThan(0);
+    expect(screen.getByText("保存: current")).toBeInTheDocument();
 
-    await waitFor(() => expect(screen.getByText("Lock: active")).toBeInTheDocument());
-    expect(screen.getByText("Lock owner: dev-user")).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText("锁: 生效")).toBeInTheDocument());
+    expect(screen.getByText("锁定人: dev-user")).toBeInTheDocument();
 
     const lockCall = calls.find((call) => call.url === "/api/locks");
     expect(lockCall).toBeDefined();
@@ -172,6 +175,50 @@ describe("WorkbenchShell", () => {
       branchId: "branch_1",
       sectionId: "sec_1",
     });
+  });
+
+  it("renders the focused workbench shell in English when lang=en is selected", async () => {
+    mockWorkbenchFetch((url) => {
+      if (url === "/api/locks") {
+        return lockResponse();
+      }
+
+      if (url.startsWith("/api/documents/doc_1/preview-config")) {
+        return jsonResponse({
+          documentType: "word",
+          document: {
+            fileType: "docx",
+            key: "doc_1",
+            title: "Real Contract.docx",
+            url: "/snapshots/doc_1.docx",
+            permissions: {
+              edit: false,
+              download: true,
+              print: true,
+            },
+          },
+          editorConfig: {
+            mode: "view",
+          },
+        });
+      }
+
+      return jsonResponse({ error: `Unexpected request to ${url}` }, 500);
+    });
+
+    render(
+      <WorkbenchShell
+        {...workbenchProps}
+        copy={getUiCopy("en").workbench}
+        locale="en"
+      />,
+    );
+
+    expect(screen.getByRole("button", { name: "Current document" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByText("Document Outline")).toBeInTheDocument();
+    expect(screen.getByText("OnlyOffice Preview")).toBeInTheDocument();
+    expect(screen.getAllByText("Branch: draft").length).toBeGreaterThan(0);
+    expect(screen.getByText("Save: current")).toBeInTheDocument();
   });
 
   it("switches to branch mode and shows a branch list with right-side preview details", async () => {
@@ -245,11 +292,11 @@ describe("WorkbenchShell", () => {
 
     render(<WorkbenchShell {...workbenchProps} />);
 
-    fireEvent.click(screen.getByRole("button", { name: /commit checkpoint/i }));
+    fireEvent.click(screen.getByRole("button", { name: "提交检查点" }));
 
-    await waitFor(() => expect(screen.getByText("Save: saved_to_workspace")).toBeInTheDocument());
-    expect(screen.getByText("Preview job: job_preview_1")).toBeInTheDocument();
-    expect(screen.getByText("Checkpoint: abc1234")).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText("保存: saved_to_workspace")).toBeInTheDocument());
+    expect(screen.getByText("预览任务: job_preview_1")).toBeInTheDocument();
+    expect(screen.getByText("检查点: abc1234")).toBeInTheDocument();
 
     const autosaveCall = calls.find((call) => call.url === "/api/documents/doc_1/autosave");
     expect(autosaveCall).toBeDefined();
@@ -307,9 +354,9 @@ describe("WorkbenchShell", () => {
     fireEvent.change(screen.getByLabelText("Markdown section editor"), {
       target: { value: "# Scope\n\nUpdated scope." },
     });
-    fireEvent.click(screen.getByRole("button", { name: /commit checkpoint/i }));
+    fireEvent.click(screen.getByRole("button", { name: "提交检查点" }));
 
-    await waitFor(() => expect(screen.getByText("Preview job: job_preview_2")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText("预览任务: job_preview_2")).toBeInTheDocument());
     const autosaveCall = calls.findLast((call) => call.url === "/api/documents/doc_1/autosave");
     expect(autosaveCall).toBeDefined();
     expect(requestBody(autosaveCall as FetchCall)).toMatchObject({
@@ -354,10 +401,10 @@ describe("WorkbenchShell", () => {
 
     render(<WorkbenchShell {...workbenchProps} />);
 
-    fireEvent.click(screen.getByRole("button", { name: /commit checkpoint/i }));
+    fireEvent.click(screen.getByRole("button", { name: "提交检查点" }));
 
     await waitFor(() => {
-      expect(screen.getByText("Save error: Document manifest not found")).toBeInTheDocument();
+      expect(screen.getByText("保存错误: Document manifest not found")).toBeInTheDocument();
     });
   });
 });

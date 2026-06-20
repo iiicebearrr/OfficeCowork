@@ -93,7 +93,7 @@ test("signs in, creates a document, edits markdown, opens branches, and views ta
 
   await expect(page).toHaveURL(/\/documents\/doc_[^/]+\/workbench(\?lang=en)?$/);
   await expect(page.getByText(title)).toBeVisible();
-  await expect(page.getByRole("button", { name: "当前工作文档" })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByRole("button", { name: "Current document" })).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByText("Document Outline")).toBeVisible();
   await expect(page.getByLabel("Markdown section editor")).toBeVisible();
   await expect(page.getByText("OnlyOffice Preview")).toBeVisible();
@@ -102,10 +102,10 @@ test("signs in, creates a document, edits markdown, opens branches, and views ta
   await page.getByRole("button", { name: "Commit checkpoint" }).click();
   await expect(page.getByText("Save: saved_to_workspace")).toBeVisible();
 
-  await page.getByRole("button", { name: "分支" }).click();
-  await expect(page.getByText("分支列表")).toBeVisible();
+  await page.getByRole("button", { name: "Branches" }).click();
+  await expect(page.getByText("Branch list")).toBeVisible();
   await expect(page.getByText("Branch preview")).toBeVisible();
-  await expect(page.getByText("当前分支").first()).toBeVisible();
+  await expect(page.getByText("Current branch").first()).toBeVisible();
 
   await page.goto("/tasks?lang=en");
   await expect(page).toHaveURL(/\/tasks\?lang=en$/);

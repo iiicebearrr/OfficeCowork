@@ -1,11 +1,14 @@
 import { Filter, MoreHorizontal, Plus } from "lucide-react";
+import type { UiCopy } from "@/src/lib/ui/i18n";
 import type { WorkbenchShellSection } from "./workbench-shell";
 
 export function DocumentOutline({
+  copy,
   onSelectSection,
   sections,
   selectedSectionId,
 }: {
+  copy: UiCopy["workbench"];
   onSelectSection: (sectionId: string) => void;
   sections: WorkbenchShellSection[];
   selectedSectionId: string;
@@ -14,23 +17,23 @@ export function DocumentOutline({
     <aside className="grid h-full min-h-0 border-r border-[#dde3ea] bg-white">
       <section className="min-h-0 overflow-auto">
         <div className="flex h-12 items-center justify-between border-b border-[#e5eaf0] px-4">
-          <h2 className="text-sm font-semibold">Document Outline</h2>
+          <h2 className="text-sm font-semibold">{copy.documentOutline}</h2>
           <div className="flex items-center gap-1 text-slate-500">
-            <button aria-label="Add section" className="grid size-8 place-items-center rounded-md hover:bg-slate-50" title="Add section" type="button">
+            <button aria-label={copy.addSection} className="grid size-8 place-items-center rounded-md hover:bg-slate-50" title={copy.addSection} type="button">
               <Plus size={16} />
             </button>
-            <button aria-label="Outline options" className="grid size-8 place-items-center rounded-md hover:bg-slate-50" title="Outline options" type="button">
+            <button aria-label={copy.outlineOptions} className="grid size-8 place-items-center rounded-md hover:bg-slate-50" title={copy.outlineOptions} type="button">
               <MoreHorizontal size={16} />
             </button>
           </div>
         </div>
         <div className="p-4">
           <label className="flex items-center gap-2 rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-500">
-            <span className="sr-only">Search outline</span>
+            <span className="sr-only">{copy.searchOutline}</span>
             <Filter size={15} />
             <input
               className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-slate-400"
-              placeholder="Search outline"
+              placeholder={copy.searchOutline}
               type="search"
             />
           </label>
