@@ -35,6 +35,16 @@ export async function saveSectionMarkdown(
   const branchId = input.branchId?.trim() || defaultBranchId;
   const sectionId = input.sectionId.trim();
   const repoPath = documentRepoPath(documentId);
+  const repo = new DocumentRepo(repoPath);
+
+  try {
+    await repo.checkout(branchId);
+  } catch (error) {
+    throw new SaveSectionMarkdownError("Document branch not found", 404, {
+      cause: error,
+    });
+  }
+
   const manifest = await readManifest(repoPath);
   const section = findSection(manifest, sectionId);
 
@@ -43,15 +53,6 @@ export async function saveSectionMarkdown(
   }
 
   sectionPath(repoPath, section.filename);
-
-  const repo = new DocumentRepo(repoPath);
-  try {
-    await repo.checkout(branchId);
-  } catch (error) {
-    throw new SaveSectionMarkdownError("Document branch not found", 404, {
-      cause: error,
-    });
-  }
 
   await repo.writeFile(path.join("sections", section.filename), input.markdown);
 

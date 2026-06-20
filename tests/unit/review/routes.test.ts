@@ -214,6 +214,47 @@ describe("document review routes", () => {
     );
   });
 
+  it("autosaves a section that exists only on the target branch", async () => {
+    const { repoPath } = await createDocumentWorkspace();
+    const repo = new DocumentRepo(repoPath);
+    const draftManifest = createInitialManifest({
+      documentId: "doc_1",
+      title: "Policy",
+      sections: [
+        { id: "sec_1", title: "Intro", level: 1, markdown: "# Intro\n" },
+        { id: "sec_draft", title: "Draft only", level: 1, markdown: "# Draft only\n" },
+      ],
+    });
+
+    await repo.checkout("draft");
+    await repo.writeFile("document.json", JSON.stringify(draftManifest, null, 2));
+    await repo.writeFile("sections/0002-draft-only.md", "# Draft only\n");
+    await repo.commit("Add draft-only section");
+    await repo.checkout("main");
+    mockedEnqueueJob.mockResolvedValueOnce({ id: "job_preview_1" } as Awaited<ReturnType<typeof enqueueJob>>);
+
+    const response = await autosave(request({
+      branchId: "draft",
+      sectionId: "sec_draft",
+      markdown: "# Draft update",
+    }), documentParams());
+
+    expect(response.status).toBe(200);
+    expect(mockedEnqueueJob).toHaveBeenCalledWith({
+      type: "preview_build",
+      createdByUserId: "dev-user-reviewer",
+      payload: {
+        documentId: "doc_1",
+        branchId: "draft",
+        reason: "autosave",
+        sectionId: "sec_draft",
+      },
+    });
+    await expect(readFile(path.join(repoPath, "sections", "0002-draft-only.md"), "utf8")).resolves.toBe(
+      "# Draft update",
+    );
+  });
+
   it.each([
     ["", { sectionId: "sec_1", markdown: "# Updated" }],
     ["doc_1", { markdown: "# Updated" }],
@@ -242,6 +283,13 @@ describe("document review routes", () => {
   });
 
   it("does not claim autosave success when the document manifest is missing", async () => {
+    const repo = new DocumentRepo(documentRepoPath("doc_1"));
+    await repo.init();
+    await repo.writeFile(".gitkeep", "");
+    await repo.commit("Initial empty document workspace");
+    await repo.createBranch("draft");
+    await repo.checkout("main");
+
     const response = await autosave(request({
       branchId: "draft",
       sectionId: "sec_1",
