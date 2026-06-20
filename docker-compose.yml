@@ -9,6 +9,19 @@ services:
       - "127.0.0.1:15432:5432"
     volumes:
       - postgres-data:/var/lib/postgresql/data
+  onlyoffice:
+    image: onlyoffice/documentserver:8.3
+    environment:
+      JWT_ENABLED: "false"
+      ALLOW_PRIVATE_IP_ADDRESS: "true"
+      ALLOW_META_IP_ADDRESS: "true"
+    ports:
+      - "127.0.0.1:8080:80"
+    volumes:
+      - onlyoffice-data:/var/www/onlyoffice/Data
+      - onlyoffice-logs:/var/log/onlyoffice
 
 volumes:
   postgres-data:
+  onlyoffice-data:
+  onlyoffice-logs:

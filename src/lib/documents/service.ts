@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { rm } from "node:fs/promises";
 import path from "node:path";
 import simpleGit from "simple-git";
+import { recordAuditEvent } from "@/src/lib/admin/audit-service";
 import { createInitialManifest } from "@/src/lib/content/manifest";
 import { documentRepoPath } from "@/src/lib/content/paths";
 import { documentManifestSchema } from "@/src/lib/domain/schemas";
@@ -63,6 +64,7 @@ const mainBranchName = "main";
 
 export async function listDocuments(): Promise<DocumentListItem[]> {
   const documents = await prisma.document.findMany({
+    where: { deletedAt: null },
     orderBy: { updatedAt: "desc" },
     include: {
       branches: { orderBy: { createdAt: "asc" } },
@@ -189,6 +191,20 @@ export async function createDocumentFromMarkdown(input: CreateDocumentFromMarkdo
       return createdDocument;
     });
 
+    await recordAuditEvent({
+      organizationId,
+      documentId: document.id,
+      userId: ownerUserId,
+      action: "document.created",
+      entityType: "document",
+      entityId: document.id,
+      metadata: {
+        title,
+        sectionCount: manifest.sections.length,
+        folderId,
+      },
+    });
+
     return {
       document,
       mainBranch: {
@@ -217,11 +233,11 @@ export async function loadDocumentWorkbench(
     },
   });
 
-  if (!document) {
+  if (!document || document.deletedAt) {
     return null;
   }
 
-  const branch = selectEditableBranch(document.branches);
+  const branch = await ensureEditableBranch(document);
   if (!branch) {
     throw new DocumentServiceError("Document has no editable branch", 404);
   }
@@ -259,12 +275,57 @@ function selectEditableBranch<TBranch extends { id: string; name: string; status
   branches: TBranch[],
 ) {
   return branches.find((branch) => (
-    branch.name === editBranchName && branch.status !== "closed"
+    branch.name === editBranchName && isEditableBranchStatus(branch.status)
   ))
     ?? branches.find((branch) => (
-      branch.name !== mainBranchName && branch.status !== "closed"
+      branch.name !== mainBranchName && isEditableBranchStatus(branch.status)
     ))
     ?? null;
+}
+
+async function ensureEditableBranch(document: {
+  id: string;
+  repoPath: string;
+  createdByUserId: string | null;
+  branches: Array<{
+    id: string;
+    name: string;
+    status: string;
+    headCommit: string | null;
+    ownerUserId: string;
+  }>;
+}) {
+  const existing = selectEditableBranch(document.branches);
+  if (existing) {
+    return existing;
+  }
+
+  const mainBranch = document.branches.find((branch) => branch.name === mainBranchName);
+  if (!mainBranch) {
+    return null;
+  }
+
+  const repo = new DocumentRepo(document.repoPath);
+  const branchName = `${editBranchName}-${randomUUID().slice(0, 8)}`;
+  await repo.checkout(mainBranchName);
+  await repo.createBranch(branchName);
+  const headCommit = await repo.headCommit();
+
+  return prisma.branch.create({
+    data: {
+      id: `branch_${randomUUID()}`,
+      documentId: document.id,
+      name: branchName,
+      ownerUserId: document.createdByUserId ?? mainBranch.ownerUserId,
+      baseCommit: mainBranch.headCommit ?? headCommit,
+      headCommit,
+      status: "active",
+    },
+  });
+}
+
+function isEditableBranchStatus(status: string) {
+  return status === "active" || status === "review";
 }
 
 async function readGitText(repoPath: string, branchName: string, filePath: string) {

@@ -6,9 +6,21 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getDevUserId } from "@/src/lib/auth/dev-session";
 import { enqueueJob } from "@/src/lib/jobs/queue";
 import { POST } from "@/app/api/documents/[documentId]/import/route";
+import {
+  PermissionDeniedError,
+  requirePermission,
+} from "@/src/lib/permissions/service";
 
 const fakeDb = vi.hoisted(() => {
   const prisma = {
+    branch: {
+      findFirst: vi.fn(async () => ({
+        id: "branch_1",
+        documentId: "doc_1",
+        name: "draft",
+        status: "active",
+      })),
+    },
     importSession: {
       create: vi.fn(async ({ data }) => ({
         id: "import_1",
@@ -20,6 +32,7 @@ const fakeDb = vi.hoisted(() => {
   return {
     prisma,
     reset() {
+      prisma.branch.findFirst.mockClear();
       prisma.importSession.create.mockClear();
     },
   };
@@ -37,16 +50,38 @@ vi.mock("@/src/lib/jobs/queue", () => ({
   enqueueJob: vi.fn(),
 }));
 
+vi.mock("@/src/lib/permissions/service", () => ({
+  PermissionDeniedError: class PermissionDeniedError extends Error {
+    readonly status = 403;
+
+    constructor(message = "Permission denied") {
+      super(message);
+      this.name = "PermissionDeniedError";
+    }
+  },
+  requirePermission: vi.fn(async () => ({ allowed: true, reason: "dev_fallback_no_grants" })),
+}));
+
 const mockedGetDevUserId = vi.mocked(getDevUserId);
 const mockedEnqueueJob = vi.mocked(enqueueJob);
+const mockedRequirePermission = vi.mocked(requirePermission);
 
 let tempRoot: string;
+
+function deniedPermission() {
+  return new PermissionDeniedError("Permission denied", {
+    allowed: false,
+    reason: "no_matching_grant",
+  });
+}
 
 beforeEach(async () => {
   fakeDb.reset();
   tempRoot = await mkdtemp(path.join(os.tmpdir(), "officecowork-route-"));
   vi.stubEnv("CONTENT_ROOT", path.join(tempRoot, "documents"));
   mockedGetDevUserId.mockResolvedValue("dev-user");
+  mockedRequirePermission.mockReset();
+  mockedRequirePermission.mockResolvedValue({ allowed: true, reason: "dev_fallback_no_grants" });
   mockedEnqueueJob.mockResolvedValue({
     id: "job_1",
     documentId: null,
@@ -111,6 +146,33 @@ describe("POST /api/documents/[documentId]/import", () => {
     });
     const payload = mockedEnqueueJob.mock.calls[0]?.[0].payload as { uploadPath: string };
     await expect(readFile(payload.uploadPath, "utf8")).resolves.toBe("docx bytes");
+    expect(mockedRequirePermission).toHaveBeenCalledWith({
+      userId: "dev-user",
+      action: "edit",
+      target: {
+        documentId: "doc_1",
+        branchId: "branch_1",
+      },
+      allowDevFallbackWhenNoGrants: true,
+    });
+  });
+
+  it("returns 403 and does not persist the upload when branch edit permission is denied", async () => {
+    const file = new NodeFile(["docx bytes"], "Plan.docx", {
+      type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    }) as unknown as File;
+    mockedRequirePermission.mockRejectedValueOnce(deniedPermission());
+
+    const response = await POST(requestWithFile(file), {
+      params: Promise.resolve({ documentId: "doc_1" }),
+    });
+
+    expect(response.status).toBe(403);
+    await expect(response.json()).resolves.toEqual({
+      error: "permission_denied",
+    });
+    expect(fakeDb.prisma.importSession.create).not.toHaveBeenCalled();
+    expect(mockedEnqueueJob).not.toHaveBeenCalled();
   });
 
   it("returns 400 when the upload is not a DOCX file", async () => {

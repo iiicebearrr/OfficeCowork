@@ -86,6 +86,15 @@ const fakeDb = vi.hoisted(() => {
         })));
         return { count: data.length };
       }),
+      create: vi.fn(async ({ data }) => {
+        const branch = {
+          ...data,
+          createdAt: new Date("2026-06-20T00:00:00.000Z"),
+          updatedAt: new Date("2026-06-20T00:00:00.000Z"),
+        };
+        branches.push(branch);
+        return branch;
+      }),
     },
     section: {
       createMany: vi.fn(async ({ data }) => {
@@ -97,6 +106,13 @@ const fakeDb = vi.hoisted(() => {
         })));
         return { count: data.length };
       }),
+    },
+    auditEvent: {
+      create: vi.fn(async ({ data }) => ({
+        id: `audit_${data.entityId}`,
+        ...data,
+        createdAt: new Date("2026-06-20T00:00:00.000Z"),
+      })),
     },
   };
 
@@ -113,7 +129,9 @@ const fakeDb = vi.hoisted(() => {
       prisma.document.create.mockClear();
       prisma.document.findUnique.mockClear();
       prisma.branch.createMany.mockClear();
+      prisma.branch.create.mockClear();
       prisma.section.createMany.mockClear();
+      prisma.auditEvent.create.mockClear();
     },
   };
 });
@@ -193,6 +211,16 @@ describe("document service", () => {
     expect(fakeDb.documents).toHaveLength(1);
     expect(fakeDb.branches.map((branch) => branch.name).sort()).toEqual(["draft", "main"]);
     expect(fakeDb.sections.map((section) => section.sectionId)).toEqual(["sec_1", "sec_2"]);
+    expect(fakeDb.prisma.auditEvent.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        organizationId: "org_1",
+        documentId: created.document.id,
+        userId: "user_1",
+        action: "document.created",
+        entityType: "document",
+        entityId: created.document.id,
+      }),
+    });
 
     const manifest = JSON.parse(
       await readFile(path.join(created.document.repoPath, "document.json"), "utf8"),
@@ -225,5 +253,33 @@ describe("document service", () => {
       title: "Intro",
       markdown: expect.stringContaining("Hello"),
     });
+  });
+
+  it("creates a new editable branch from main when the draft branch was already merged", async () => {
+    const created = await createDocumentFromMarkdown({
+      organizationId: "org_1",
+      ownerUserId: "user_1",
+      title: "Merged Contract",
+      markdown: "# Intro\n\nHello\n",
+    });
+    const draftBranch = fakeDb.branches.find((branch) => branch.name === "draft");
+    expect(draftBranch).toBeDefined();
+    if (draftBranch) {
+      draftBranch.status = "merged";
+    }
+
+    const loaded = await loadDocumentWorkbench(created.document.id);
+
+    expect(loaded?.branch.name).toMatch(/^draft-/);
+    expect(loaded?.branch.status).toBe("active");
+    expect(fakeDb.prisma.branch.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        documentId: created.document.id,
+        ownerUserId: "user_1",
+        status: "active",
+      }),
+    });
+    const branches = await simpleGit(created.document.repoPath).branchLocal();
+    expect(branches.all).toContain(loaded?.branch.name);
   });
 });

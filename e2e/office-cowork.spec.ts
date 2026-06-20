@@ -62,7 +62,7 @@ test.afterAll(async () => {
   await prisma.$disconnect();
 });
 
-test("signs in, creates a document, edits markdown, opens branches, and views tasks", async ({ context, page }) => {
+test("signs in, creates a document, edits markdown, opens versions, and views tasks", async ({ context, page }) => {
   await context.clearCookies();
   await page.goto("/login?lang=en");
 
@@ -99,13 +99,13 @@ test("signs in, creates a document, edits markdown, opens branches, and views ta
   await expect(page.getByText("OnlyOffice Preview")).toBeVisible();
 
   await page.getByLabel("Markdown section editor").fill("# Introduction\n\nUpdated content from E2E.");
-  await page.getByRole("button", { name: "Commit checkpoint" }).click();
-  await expect(page.getByText("Save: saved_to_workspace")).toBeVisible();
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.getByText("Save: No uncommitted changes")).toBeVisible();
 
-  await page.getByRole("button", { name: "Branches" }).click();
-  await expect(page.getByText("Branch list")).toBeVisible();
-  await expect(page.getByText("Branch preview")).toBeVisible();
-  await expect(page.getByText("Current branch").first()).toBeVisible();
+  await page.getByRole("button", { name: "Versions" }).click();
+  await expect(page.getByText("Version list")).toBeVisible();
+  await expect(page.getByText("Version preview")).toBeVisible();
+  await expect(page.getByText("Current version").first()).toBeVisible();
 
   await page.goto("/tasks?lang=en");
   await expect(page).toHaveURL(/\/tasks\?lang=en$/);

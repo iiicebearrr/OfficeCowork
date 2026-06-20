@@ -13,6 +13,7 @@ import {
   GitBranch,
   GripVertical,
   Search,
+  Trash2,
   X,
 } from "lucide-react";
 
@@ -58,6 +59,13 @@ type TreeSelection =
   | { type: "folder"; id: string }
   | { type: "document"; id: string };
 type DragPayload = { type: "document" | "folder"; id: string };
+type PendingMove = {
+  payload: DragPayload;
+  targetFolderId: string | null;
+  sortOrder: number;
+  itemName: string;
+  targetName: string;
+};
 type FolderOverride = {
   folderId: string | null;
   folderName: string | null;
@@ -79,6 +87,15 @@ interface CreateFolderResponse {
     id: string;
     name: string;
     parentId: string | null;
+  };
+  error?: string;
+}
+
+interface TrashDocumentResponse {
+  document?: {
+    id: string;
+    deletedAt: string | null;
+    trashExpiresAt: string | null;
   };
   error?: string;
 }
@@ -111,11 +128,16 @@ export function DocumentManager({
   const [isCreatingFolder, setIsCreatingFolder] = useState(false);
   const [isCreatingDocument, setIsCreatingDocument] = useState(false);
   const [movingNodeKey, setMovingNodeKey] = useState<string | null>(null);
+  const [pendingMove, setPendingMove] = useState<PendingMove | null>(null);
+  const [pendingDeleteDocument, setPendingDeleteDocument] = useState<DirectoryDocument | null>(null);
+  const [deletedDocumentIds, setDeletedDocumentIds] = useState<string[]>([]);
+  const [isDeletingDocument, setIsDeletingDocument] = useState(false);
   const [dragging, setDragging] = useState<DragPayload | null>(null);
   const [dropTargetKey, setDropTargetKey] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const state = useMemo(() => {
+    const deletedDocumentIdSet = new Set(deletedDocumentIds);
     const foldersById = new Map(directory.folders.map((folder) => [folder.id, folder]));
     for (const folder of createdFolders) {
       foldersById.set(folder.id, folder);
@@ -128,7 +150,7 @@ export function DocumentManager({
         : folder;
     });
 
-    const documents = directory.documents.map((document) => {
+    const documents = directory.documents.filter((document) => !deletedDocumentIdSet.has(document.id)).map((document) => {
       const override = folderOverrides[document.id];
       return override
         ? {
@@ -166,7 +188,7 @@ export function DocumentManager({
       foldersById,
       foldersByParentId,
     };
-  }, [createdFolders, directory.documents, directory.folders, folderOverrides, folderParentOverrides]);
+  }, [createdFolders, deletedDocumentIds, directory.documents, directory.folders, folderOverrides, folderParentOverrides]);
 
   const searchState = useMemo(() => buildSearchState(searchQuery, state), [searchQuery, state]);
   const selectedDocument = selection.type === "document"
@@ -294,10 +316,43 @@ export function DocumentManager({
     event.preventDefault();
     setDropTargetKey(null);
     if (payload.type === "document") {
-      await moveDocument(payload.id, targetFolderId, nextDocumentSortOrder(targetFolderId, state));
+      requestMove(payload, targetFolderId, nextDocumentSortOrder(targetFolderId, state));
       return;
     }
-    await moveFolder(payload.id, targetFolderId, nextFolderSortOrder(targetFolderId, state));
+    requestMove(payload, targetFolderId, nextFolderSortOrder(targetFolderId, state));
+  }
+
+  function requestMove(payload: DragPayload, targetFolderId: string | null, sortOrder: number) {
+    const itemName = payload.type === "document"
+      ? state.documents.find((document) => document.id === payload.id)?.title
+      : state.foldersById.get(payload.id)?.name;
+
+    if (!itemName) {
+      return;
+    }
+
+    setError(null);
+    setPendingMove({
+      payload,
+      targetFolderId,
+      sortOrder,
+      itemName,
+      targetName: targetFolderId ? state.foldersById.get(targetFolderId)?.name ?? copy.documents.root : copy.documents.root,
+    });
+  }
+
+  async function confirmPendingMove() {
+    if (!pendingMove) {
+      return;
+    }
+
+    const move = pendingMove;
+    setPendingMove(null);
+    if (move.payload.type === "document") {
+      await moveDocument(move.payload.id, move.targetFolderId, move.sortOrder);
+      return;
+    }
+    await moveFolder(move.payload.id, move.targetFolderId, move.sortOrder);
   }
 
   async function moveDocument(documentId: string, folderId: string | null, sortOrder: number) {
@@ -350,6 +405,55 @@ export function DocumentManager({
       setError(errorMessage(caughtError, copy.documents.folderMoveFailed));
     } finally {
       setMovingNodeKey(null);
+    }
+  }
+
+  function requestDeleteDocument(documentId: string) {
+    const document = state.documents.find((candidate) => candidate.id === documentId);
+    if (!document) {
+      return;
+    }
+
+    setError(null);
+    setPendingDeleteDocument(document);
+  }
+
+  async function deleteDocument() {
+    if (!pendingDeleteDocument) {
+      return;
+    }
+
+    const document = pendingDeleteDocument;
+    setError(null);
+    setIsDeletingDocument(true);
+
+    try {
+      const response = await fetch(`/api/documents/${encodeURIComponent(document.id)}`, {
+        method: "DELETE",
+      });
+      const payload = await readJson<TrashDocumentResponse>(response);
+
+      if (!response.ok) {
+        throw new Error(payload.error || `${copy.documents.deleteFailed} (${response.status})`);
+      }
+
+      setDeletedDocumentIds((current) => (
+        current.includes(document.id) ? current : [...current, document.id]
+      ));
+      setFolderOverrides((current) => {
+        const next = { ...current };
+        delete next[document.id];
+        return next;
+      });
+      if (selection.type === "document" && selection.id === document.id) {
+        setSelection({ type: "root", id: null });
+      }
+      setPendingDeleteDocument(null);
+      router.refresh();
+    } catch (caughtError) {
+      setError(errorMessage(caughtError, copy.documents.deleteFailed));
+    } finally {
+      setIsDeletingDocument(false);
     }
   }
 
@@ -419,7 +523,7 @@ export function DocumentManager({
                   <>
                     {(state.foldersByParentId.get(null) ?? []).map((folder) => (
                       <FolderNode
-                        key={folder.id}
+                        key={`folder:${folder.id}`}
                         copy={copy}
                         depth={0}
                         dropTargetKey={dropTargetKey}
@@ -427,6 +531,7 @@ export function DocumentManager({
                         movingNodeKey={movingNodeKey}
                         onAllowDrop={allowDrop}
                         onDrop={dropNode}
+                        onDeleteDocument={requestDeleteDocument}
                         onEndDrag={endDrag}
                         onOpenDocumentDialog={openDocumentDialog}
                         onOpenFolderDialog={openFolderDialog}
@@ -446,8 +551,9 @@ export function DocumentManager({
                           copy={copy}
                           depth={0}
                           document={document}
-                          key={document.id}
+                          key={`document:${document.id}`}
                           moving={movingNodeKey === `document:${document.id}`}
+                          onDelete={requestDeleteDocument}
                           onEndDrag={endDrag}
                           onOpenDocumentDialog={openDocumentDialog}
                           onSelect={(id) => setSelection({ type: "document", id })}
@@ -485,9 +591,56 @@ export function DocumentManager({
         locale={locale}
         onOpenDocumentDialog={openDocumentDialog}
         onOpenFolderDialog={openFolderDialog}
+        onRequestDeleteDocument={requestDeleteDocument}
         selectedDocument={selectedDocument}
         state={state}
       />
+
+      <Dialog open={pendingMove !== null} onOpenChange={(open) => !open && setPendingMove(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{copy.documents.moveConfirmTitle}</DialogTitle>
+            <DialogDescription>
+              {pendingMove
+                ? `${copy.documents.moveConfirmDescription} ${pendingMove.itemName} -> ${pendingMove.targetName}`
+                : copy.documents.moveConfirmDescription}
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button disabled={movingNodeKey !== null} onClick={() => setPendingMove(null)} type="button" variant="outline">
+              {copy.documents.cancel}
+            </Button>
+            <Button disabled={movingNodeKey !== null} onClick={confirmPendingMove} type="button">
+              {movingNodeKey ? copy.documents.moving : copy.documents.confirmMove}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={pendingDeleteDocument !== null} onOpenChange={(open) => !open && setPendingDeleteDocument(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{copy.documents.deleteConfirmTitle}</DialogTitle>
+            <DialogDescription>
+              {copy.documents.deleteConfirmDescription}
+            </DialogDescription>
+          </DialogHeader>
+          {pendingDeleteDocument ? (
+            <div className="rounded-lg border border-border bg-muted/30 p-3">
+              <p className="truncate text-sm font-medium">{pendingDeleteDocument.title}</p>
+              <p className="mt-1 text-xs text-muted-foreground">{pendingDeleteDocument.folderName ?? copy.documents.unfiled}</p>
+            </div>
+          ) : null}
+          <DialogFooter>
+            <Button disabled={isDeletingDocument} onClick={() => setPendingDeleteDocument(null)} type="button" variant="outline">
+              {copy.documents.cancel}
+            </Button>
+            <Button disabled={isDeletingDocument} onClick={deleteDocument} type="button" variant="destructive">
+              {isDeletingDocument ? copy.documents.deletingDocument : copy.documents.deleteDocument}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={folderDialogParentId !== undefined} onOpenChange={(open) => !open && setFolderDialogParentId(undefined)}>
         <DialogContent>
@@ -566,6 +719,7 @@ function FolderNode({
   folder,
   movingNodeKey,
   onAllowDrop,
+  onDeleteDocument,
   onDrop,
   onEndDrag,
   onOpenDocumentDialog,
@@ -584,6 +738,7 @@ function FolderNode({
   folder: DirectoryFolder;
   movingNodeKey: string | null;
   onAllowDrop: (event: DragEvent<HTMLElement>, targetFolderId: string | null) => void;
+  onDeleteDocument: (documentId: string) => void;
   onDrop: (event: DragEvent<HTMLElement>, targetFolderId: string | null) => void;
   onEndDrag: () => void;
   onOpenDocumentDialog: (folderId: string | null) => void;
@@ -606,7 +761,7 @@ function FolderNode({
   const selected = selectedFolderId === folder.id;
 
   return (
-    <div role="treeitem" aria-expanded>
+    <div role="treeitem" aria-expanded aria-selected={selected}>
       <ContextMenu>
         <ContextMenuTrigger asChild>
           <Button
@@ -654,9 +809,10 @@ function FolderNode({
             depth={depth + 1}
             dropTargetKey={dropTargetKey}
             folder={child}
-            key={child.id}
+            key={`folder:${child.id}`}
             movingNodeKey={movingNodeKey}
             onAllowDrop={onAllowDrop}
+            onDeleteDocument={onDeleteDocument}
             onDrop={onDrop}
             onEndDrag={onEndDrag}
             onOpenDocumentDialog={onOpenDocumentDialog}
@@ -677,8 +833,9 @@ function FolderNode({
               copy={copy}
               depth={depth + 1}
               document={document}
-              key={document.id}
+              key={`document:${document.id}`}
               moving={movingNodeKey === `document:${document.id}`}
+              onDelete={onDeleteDocument}
               onEndDrag={onEndDrag}
               onOpenDocumentDialog={onOpenDocumentDialog}
               onSelect={onSelectDocument}
@@ -696,6 +853,7 @@ function DocumentNode({
   depth,
   document,
   moving,
+  onDelete,
   onEndDrag,
   onOpenDocumentDialog,
   onSelect,
@@ -706,6 +864,7 @@ function DocumentNode({
   depth: number;
   document: DirectoryDocument;
   moving: boolean;
+  onDelete: (documentId: string) => void;
   onEndDrag: () => void;
   onOpenDocumentDialog: (folderId: string | null) => void;
   onSelect: (id: string) => void;
@@ -745,6 +904,10 @@ function DocumentNode({
           <FilePlus2 />
           {copy.documents.addDocumentInFolder}
         </ContextMenuItem>
+        <ContextMenuItem variant="destructive" onSelect={() => onDelete(document.id)}>
+          <Trash2 />
+          {copy.documents.deleteDocument}
+        </ContextMenuItem>
       </ContextMenuContent>
     </ContextMenu>
   );
@@ -756,6 +919,7 @@ function PreviewPane({
   locale,
   onOpenDocumentDialog,
   onOpenFolderDialog,
+  onRequestDeleteDocument,
   selectedDocument,
   state,
 }: {
@@ -764,10 +928,13 @@ function PreviewPane({
   locale: UiLocale;
   onOpenDocumentDialog: (folderId: string | null) => void;
   onOpenFolderDialog: (parentId: string | null) => void;
+  onRequestDeleteDocument: (documentId: string) => void;
   selectedDocument: DirectoryDocument | null;
   state: DirectoryState;
 }) {
   if (selectedDocument) {
+    const previewParagraphs = selectedDocument.preview.text.split(/\n{2,}/).filter(Boolean);
+
     return (
       <section className="flex min-w-0 flex-col rounded-lg border border-border bg-card">
         <div className="flex items-start justify-between gap-4 border-b border-border px-5 py-4">
@@ -778,12 +945,18 @@ function PreviewPane({
               {selectedDocument.folderName ?? copy.documents.unfiled}
             </p>
           </div>
-          <Button asChild>
-            <Link href={withUiLocale(`/documents/${encodeURIComponent(selectedDocument.id)}/workbench`, locale)}>
-              {copy.documents.openWorkbench}
-              <ChevronRight data-icon="inline-end" />
-            </Link>
-          </Button>
+          <div className="flex shrink-0 items-center gap-2">
+            <Button onClick={() => onRequestDeleteDocument(selectedDocument.id)} type="button" variant="outline">
+              <Trash2 data-icon="inline-start" />
+              {copy.documents.deleteDocument}
+            </Button>
+            <Button asChild>
+              <Link href={withUiLocale(`/documents/${encodeURIComponent(selectedDocument.id)}/workbench`, locale)}>
+                {copy.documents.openWorkbench}
+                <ChevronRight data-icon="inline-end" />
+              </Link>
+            </Button>
+          </div>
         </div>
         <div className="grid grid-cols-1 gap-px bg-border sm:grid-cols-2 lg:grid-cols-4">
           <InfoCell label={copy.documents.branch} value={selectedDocument.editableBranch?.name ?? copy.documents.none} />
@@ -793,13 +966,26 @@ function PreviewPane({
         </div>
         <div className="flex flex-1 flex-col gap-4 p-5">
           <div className="rounded-lg border border-border bg-muted/30 p-4">
-            <div className="flex items-center gap-2 text-sm font-medium">
-              <GitBranch />
-              {selectedDocument.editableBranch?.status ?? copy.documents.none}
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2 text-sm font-medium">
+                <GitBranch />
+                {copy.documents.previewSummary}
+              </div>
+              <Badge variant="secondary">
+                {selectedDocument.preview.branchName ?? selectedDocument.editableBranch?.name ?? copy.documents.none}
+              </Badge>
             </div>
-            <p className="mt-2 text-sm leading-6 text-muted-foreground">
-              {copy.documents.selectFromTreeBody}
-            </p>
+            {selectedDocument.preview.isEmpty ? (
+              <p className="mt-3 text-sm leading-6 text-muted-foreground">
+                {copy.documents.previewUnavailable}
+              </p>
+            ) : (
+              <div className="mt-3 flex flex-col gap-3 text-sm leading-6 text-foreground">
+                {previewParagraphs.map((paragraph, index) => (
+                  <p key={`${index}:${paragraph}`}>{paragraph}</p>
+                ))}
+              </div>
+            )}
           </div>
         </div>
       </section>
@@ -900,7 +1086,7 @@ function buildSearchState(queryInput: string, state: DirectoryState): SearchStat
   }
 
   for (const document of state.documents) {
-    if (normalize(`${document.title} ${document.folderName ?? ""}`).includes(query)) {
+    if (normalize(`${document.title} ${document.folderName ?? ""} ${document.preview.text}`).includes(query)) {
       documentIds.add(document.id);
       addAncestors(document.folderId);
     }
@@ -970,11 +1156,16 @@ function readDragPayload(event: DragEvent<HTMLElement>): DragPayload | null {
 }
 
 function compareFolders(a: DirectoryFolder, b: DirectoryFolder) {
-  return a.sortOrder - b.sortOrder || a.name.localeCompare(b.name);
+  return a.sortOrder - b.sortOrder || compareDirectoryText(a.name, b.name) || a.id.localeCompare(b.id);
 }
 
 function compareDocuments(a: DirectoryDocument, b: DirectoryDocument) {
-  return a.sortOrder - b.sortOrder || a.title.localeCompare(b.title);
+  return a.sortOrder - b.sortOrder || compareDirectoryText(a.title, b.title) || a.id.localeCompare(b.id);
+}
+
+function compareDirectoryText(a: string, b: string) {
+  return a.localeCompare(b, "en-US", { numeric: true, sensitivity: "base" })
+    || a.localeCompare(b, "en-US", { numeric: true, sensitivity: "variant" });
 }
 
 function normalize(value: string) {

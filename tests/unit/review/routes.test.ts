@@ -5,12 +5,17 @@ import simpleGit from "simple-git";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { headers } from "next/headers";
 import { POST as autosave } from "@/app/api/documents/[documentId]/autosave/route";
+import { POST as approve } from "@/app/api/documents/[documentId]/review/[reviewId]/approve/route";
 import { POST as merge } from "@/app/api/documents/[documentId]/merge/route";
 import { POST as review } from "@/app/api/documents/[documentId]/review/route";
 import { createInitialManifest } from "@/src/lib/content/manifest";
 import { documentRepoPath } from "@/src/lib/content/paths";
 import { DocumentRepo } from "@/src/lib/git/document-repo";
 import { enqueueJob } from "@/src/lib/jobs/queue";
+import {
+  PermissionDeniedError,
+  requirePermission,
+} from "@/src/lib/permissions/service";
 
 const fakeDb = vi.hoisted(() => {
   const branches = [
@@ -21,6 +26,7 @@ const fakeDb = vi.hoisted(() => {
     documentId: string;
     branchId: string;
     requestedByUserId: string;
+    reviewerUserId?: string | null;
     status: string;
   }> = [];
 
@@ -87,6 +93,24 @@ const fakeDb = vi.hoisted(() => {
           reviews.push(reviewRecord);
           return reviewRecord;
         }),
+        update: vi.fn(async ({ where, data }: {
+          where: { id: string };
+          data: { status?: string; reviewerUserId?: string };
+        }) => {
+          const reviewRecord = reviews.find((candidate) => candidate.id === where.id);
+          if (!reviewRecord) {
+            throw new Error(`review ${where.id} not found`);
+          }
+          Object.assign(reviewRecord, data);
+          return reviewRecord;
+        }),
+      },
+      auditEvent: {
+        create: vi.fn(async ({ data }) => ({
+          id: `audit_${data.entityId}`,
+          ...data,
+          createdAt: new Date("2026-06-20T00:00:00.000Z"),
+        })),
       },
     },
   };
@@ -100,12 +124,25 @@ vi.mock("@/src/lib/jobs/queue", () => ({
   enqueueJob: vi.fn(),
 }));
 
+vi.mock("@/src/lib/permissions/service", () => ({
+  PermissionDeniedError: class PermissionDeniedError extends Error {
+    readonly status = 403;
+
+    constructor(message = "Permission denied") {
+      super(message);
+      this.name = "PermissionDeniedError";
+    }
+  },
+  requirePermission: vi.fn(async () => ({ allowed: true, reason: "dev_fallback_no_grants" })),
+}));
+
 vi.mock("@/src/lib/prisma", () => ({
   prisma: fakeDb.prisma,
 }));
 
 const mockedHeaders = vi.mocked(headers);
 const mockedEnqueueJob = vi.mocked(enqueueJob);
+const mockedRequirePermission = vi.mocked(requirePermission);
 let tempRoot: string;
 let originalContentRoot: string | undefined;
 
@@ -125,6 +162,13 @@ function rawRequest(body: string) {
 
 function documentParams(documentId = "doc_1") {
   return { params: Promise.resolve({ documentId }) };
+}
+
+function deniedPermission() {
+  return new PermissionDeniedError("Permission denied", {
+    allowed: false,
+    reason: "no_matching_grant",
+  });
 }
 
 function seedReview(input: {
@@ -175,12 +219,16 @@ beforeEach(async () => {
   fakeDb.prisma.branch.findFirst.mockClear();
   fakeDb.prisma.review.findFirst.mockClear();
   fakeDb.prisma.review.create.mockClear();
+  fakeDb.prisma.review.update.mockClear();
+  fakeDb.prisma.auditEvent.create.mockClear();
   mockedHeaders.mockResolvedValue({
     get: (name: string) => (
       name.toLowerCase() === "x-officecowork-user-id" ? "dev-user-reviewer" : null
     ),
   } as Awaited<ReturnType<typeof headers>>);
   mockedEnqueueJob.mockReset();
+  mockedRequirePermission.mockReset();
+  mockedRequirePermission.mockResolvedValue({ allowed: true, reason: "dev_fallback_no_grants" });
 });
 
 afterEach(async () => {
@@ -232,6 +280,36 @@ describe("document review routes", () => {
     await expect(git.raw(["rev-parse", "draft"])).resolves.toBe(`${json.checkpointCommit}\n`);
     await expect(git.raw(["show", `${json.checkpointCommit}:sections/0001-intro.md`])).resolves.toBe(
       "# Updated",
+    );
+    expect(mockedRequirePermission).toHaveBeenCalledWith({
+      userId: "dev-user-reviewer",
+      action: "edit",
+      target: {
+        documentId: "doc_1",
+        branchId: "branch_repo_1",
+        sectionId: "sec_1",
+      },
+      allowDevFallbackWhenNoGrants: true,
+    });
+  });
+
+  it("rejects autosave when the user lacks section edit permission", async () => {
+    const { repoPath } = await createDocumentWorkspace();
+    mockedRequirePermission.mockRejectedValueOnce(deniedPermission());
+
+    const response = await autosave(request({
+      branchId: "draft",
+      sectionId: "sec_1",
+      markdown: "# Forbidden update",
+    }), documentParams());
+
+    expect(response.status).toBe(403);
+    await expect(response.json()).resolves.toEqual({
+      error: "permission_denied",
+    });
+    expect(mockedEnqueueJob).not.toHaveBeenCalled();
+    await expect(readFile(path.join(repoPath, "sections", "0001-intro.md"), "utf8")).resolves.toBe(
+      "# Intro\n",
     );
   });
 
@@ -415,6 +493,36 @@ describe("document review routes", () => {
       requestedByUserId: "dev-user-reviewer",
       status: "open",
     });
+    expect(mockedRequirePermission).toHaveBeenCalledWith({
+      userId: "dev-user-reviewer",
+      action: "edit",
+      target: {
+        documentId: "doc_1",
+        branchId: "branch_repo_1",
+      },
+      allowDevFallbackWhenNoGrants: true,
+    });
+    expect(fakeDb.prisma.auditEvent.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        documentId: "doc_1",
+        userId: "dev-user-reviewer",
+        action: "review.requested",
+        entityType: "review",
+        entityId: "review_1",
+      }),
+    });
+  });
+
+  it("rejects review request when the user lacks branch edit permission", async () => {
+    mockedRequirePermission.mockRejectedValueOnce(deniedPermission());
+
+    const response = await review(request({ branchId: "branch_repo_1" }), documentParams());
+
+    expect(response.status).toBe(403);
+    await expect(response.json()).resolves.toEqual({
+      error: "permission_denied",
+    });
+    expect(fakeDb.prisma.review.create).not.toHaveBeenCalled();
   });
 
   it("fetches an existing open review for a document branch", async () => {
@@ -486,5 +594,79 @@ describe("document review routes", () => {
       },
     });
     expect(fakeDb.prisma.review.create).not.toHaveBeenCalled();
+    expect(mockedRequirePermission).toHaveBeenCalledWith({
+      userId: "dev-user-reviewer",
+      action: "merge",
+      target: {
+        documentId: "doc_1",
+        branchId: "branch_repo_1",
+      },
+      allowDevFallbackWhenNoGrants: true,
+    });
+  });
+
+  it("rejects merge when the user lacks merge permission", async () => {
+    seedReview({ id: "review_approved", status: "approved" });
+    mockedRequirePermission.mockRejectedValueOnce(deniedPermission());
+
+    const response = await merge(request({ reviewId: "review_approved" }), documentParams());
+
+    expect(response.status).toBe(403);
+    await expect(response.json()).resolves.toEqual({
+      error: "permission_denied",
+    });
+    expect(mockedEnqueueJob).not.toHaveBeenCalled();
+  });
+
+  it("approves a review when the user has review permission", async () => {
+    seedReview({ id: "review_open", status: "open" });
+
+    const response = await approve(new Request("http://localhost/api/documents/doc_1/review/review_open/approve", {
+      method: "POST",
+    }), {
+      params: Promise.resolve({ documentId: "doc_1", reviewId: "review_open" }),
+    });
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toEqual({
+      reviewId: "review_open",
+      status: "approved",
+      reviewerUserId: "dev-user-reviewer",
+    });
+    expect(mockedRequirePermission).toHaveBeenCalledWith({
+      userId: "dev-user-reviewer",
+      action: "review",
+      target: {
+        documentId: "doc_1",
+        branchId: "branch_repo_1",
+      },
+      allowDevFallbackWhenNoGrants: true,
+    });
+    expect(fakeDb.prisma.auditEvent.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        documentId: "doc_1",
+        userId: "dev-user-reviewer",
+        action: "review.approved",
+        entityType: "review",
+        entityId: "review_open",
+      }),
+    });
+  });
+
+  it("rejects review approval when the user lacks review permission", async () => {
+    seedReview({ id: "review_open", status: "open" });
+    mockedRequirePermission.mockRejectedValueOnce(deniedPermission());
+
+    const response = await approve(new Request("http://localhost/api/documents/doc_1/review/review_open/approve", {
+      method: "POST",
+    }), {
+      params: Promise.resolve({ documentId: "doc_1", reviewId: "review_open" }),
+    });
+
+    expect(response.status).toBe(403);
+    await expect(response.json()).resolves.toEqual({
+      error: "permission_denied",
+    });
+    expect(fakeDb.prisma.review.update).not.toHaveBeenCalled();
   });
 });

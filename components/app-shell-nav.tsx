@@ -52,13 +52,8 @@ export function AppShellNav({
     return pathname === href || pathname.startsWith(`${href}/`);
   }
 
-  const initials = user.name
-    .split(/\s+/)
-    .filter(Boolean)
-    .slice(0, 2)
-    .map((part) => part[0])
-    .join("")
-    .toUpperCase() || "OC";
+  const displayName = user.name.trim() || user.email.trim() || "User";
+  const avatarInitial = Array.from(displayName)[0]?.toLocaleUpperCase(copy.locale) ?? "U";
 
   return (
     <div className="flex flex-col gap-3 lg:flex-row lg:items-center">
@@ -95,11 +90,15 @@ export function AppShellNav({
         </div>
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <Button aria-label={`${copy.shell.profile}: ${user.name}`} className="gap-2" size="lg" variant="outline">
-              <Avatar data-size="sm">
-                <AvatarFallback>{initials}</AvatarFallback>
+            <Button
+              aria-label={`${copy.shell.profile}: ${displayName}`}
+              className="rounded-full p-0"
+              size="icon-lg"
+              variant="outline"
+            >
+              <Avatar aria-hidden="true" size="sm">
+                <AvatarFallback>{avatarInitial}</AvatarFallback>
               </Avatar>
-              <span className="max-w-32 truncate">{user.name}</span>
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="w-64">

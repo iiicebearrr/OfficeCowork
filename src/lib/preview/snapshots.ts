@@ -46,7 +46,7 @@ export async function readPreviewSnapshot(input: PreviewSnapshotKey) {
 
 function previewSnapshotRoot() {
   return path.resolve(
-    process.env.PREVIEW_SNAPSHOT_ROOT ?? path.join(contentRoot(), "..", "snapshots"),
+    process.env.PREVIEW_SNAPSHOT_ROOT ?? path.join(/*turbopackIgnore: true*/ contentRoot(), "..", "snapshots"),
   );
 }
 

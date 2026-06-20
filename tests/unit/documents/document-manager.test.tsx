@@ -39,6 +39,11 @@ const directory: DocumentDirectory = {
       sectionCount: 4,
       wordCount: 1280,
       sortOrder: 0,
+      preview: {
+        branchName: "draft",
+        text: "Only approved reviewers may edit contract sections. Payment terms and renewal obligations are summarized for quick review.",
+        isEmpty: false,
+      },
       editableBranch: {
         id: "branch_1",
         name: "draft",
@@ -55,6 +60,11 @@ const directory: DocumentDirectory = {
       sectionCount: 2,
       wordCount: 420,
       sortOrder: 0,
+      preview: {
+        branchName: null,
+        text: "Security policy summary with access controls and audit requirements.",
+        isEmpty: false,
+      },
       editableBranch: null,
     },
   ],
@@ -93,6 +103,7 @@ describe("DocumentManager", () => {
     expect(screen.getAllByText("draft").length).toBeGreaterThan(0);
     expect(screen.getByText("1,280")).toBeInTheDocument();
     expect(screen.getByText("4")).toBeInTheDocument();
+    expect(screen.getByText(/Only approved reviewers may edit contract sections/)).toBeInTheDocument();
 
     fireEvent.change(screen.getByPlaceholderText("搜索文件和文件夹"), {
       target: { value: "security" },
@@ -161,7 +172,7 @@ describe("DocumentManager", () => {
     expect(router.push).toHaveBeenCalledWith("/documents/doc_3/workbench");
   });
 
-  it("moves documents by dropping them onto folders", async () => {
+  it("asks for confirmation before moving documents by dropping them onto folders", async () => {
     const fetchMock = vi.fn(async () => jsonResponse({}, 200));
     vi.stubGlobal("fetch", fetchMock);
     renderDocumentManager();
@@ -184,9 +195,37 @@ describe("DocumentManager", () => {
     fireEvent.dragOver(folder, { dataTransfer });
     fireEvent.drop(folder, { dataTransfer });
 
+    expect(fetchMock).not.toHaveBeenCalled();
+    fireEvent.click(await screen.findByRole("button", { name: "确认移动" }));
+
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith("/api/documents/doc_2/folder", expect.objectContaining({
       method: "PATCH",
       body: JSON.stringify({ folderId: "folder_1", sortOrder: 1000 }),
     })));
+  });
+
+  it("asks for confirmation before moving a document to trash", async () => {
+    const fetchMock = vi.fn(async () => jsonResponse({
+      document: {
+        id: "doc_1",
+        deletedAt: "2026-06-20T00:00:00.000Z",
+        trashExpiresAt: "2026-06-27T00:00:00.000Z",
+      },
+    }, 200));
+    vi.stubGlobal("fetch", fetchMock);
+    renderDocumentManager();
+
+    fireEvent.contextMenu(screen.getByRole("button", { name: /Master Agreement/ }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "移到回收站" }));
+
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(await screen.findByText("文档会从目录中移除，7 天后可清理。")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "移到回收站" }));
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith("/api/documents/doc_1", expect.objectContaining({
+      method: "DELETE",
+    })));
+    await waitFor(() => expect(screen.queryByRole("button", { name: /Master Agreement/ })).not.toBeInTheDocument());
   });
 });

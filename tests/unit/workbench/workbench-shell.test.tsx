@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WorkbenchShell } from "@/components/workbench/workbench-shell";
@@ -121,6 +121,7 @@ describe("WorkbenchShell", () => {
 
   afterEach(() => {
     cleanup();
+    vi.useRealTimers();
     vi.unstubAllGlobals();
   });
 
@@ -156,17 +157,25 @@ describe("WorkbenchShell", () => {
     render(<WorkbenchShell {...workbenchProps} />);
 
     expect(screen.getByRole("button", { name: "当前工作文档" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.queryByText("当前工作文档")).not.toBeInTheDocument();
     expect(screen.getByText("目录")).toBeInTheDocument();
     expect(screen.getByLabelText("Markdown section editor")).toBeInTheDocument();
     expect(screen.getByText("OnlyOffice 预览")).toBeInTheDocument();
     expect(screen.queryByText("Agent")).not.toBeInTheDocument();
     expect(screen.queryByText("Review")).not.toBeInTheDocument();
     expect(screen.queryByText("Import Compare")).not.toBeInTheDocument();
-    expect(screen.getAllByText("分支: draft").length).toBeGreaterThan(0);
-    expect(screen.getByText("保存: current")).toBeInTheDocument();
+    expect(screen.queryByLabelText("搜索")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("通知")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("协作者")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("权限")).not.toBeInTheDocument();
+    expect(screen.getAllByText(`${workbenchProps.copy.branch}: draft`).length).toBeGreaterThan(0);
+    expect(screen.getByText("同步: 已同步")).toBeInTheDocument();
+    expect(screen.getByText("保存: 无未提交更改")).toBeInTheDocument();
+    expect(screen.getByText("当前版本: draft")).toBeInTheDocument();
 
-    await waitFor(() => expect(screen.getByText("锁: 生效")).toBeInTheDocument());
-    expect(screen.getByText("锁定人: dev-user")).toBeInTheDocument();
+    await waitFor(() => expect(calls.find((call) => call.url === "/api/locks")).toBeDefined());
+    expect(screen.queryByText("锁: 生效")).not.toBeInTheDocument();
+    expect(screen.queryByText("锁定人: dev-user")).not.toBeInTheDocument();
 
     const lockCall = calls.find((call) => call.url === "/api/locks");
     expect(lockCall).toBeDefined();
@@ -206,10 +215,12 @@ describe("WorkbenchShell", () => {
       return jsonResponse({ error: `Unexpected request to ${url}` }, 500);
     });
 
+    const englishCopy = getUiCopy("en").workbench;
+
     render(
       <WorkbenchShell
         {...workbenchProps}
-        copy={getUiCopy("en").workbench}
+        copy={englishCopy}
         locale="en"
       />,
     );
@@ -217,8 +228,10 @@ describe("WorkbenchShell", () => {
     expect(screen.getByRole("button", { name: "Current document" })).toHaveAttribute("aria-pressed", "true");
     expect(screen.getByText("Document Outline")).toBeInTheDocument();
     expect(screen.getByText("OnlyOffice Preview")).toBeInTheDocument();
-    expect(screen.getAllByText("Branch: draft").length).toBeGreaterThan(0);
-    expect(screen.getByText("Save: current")).toBeInTheDocument();
+    expect(screen.getAllByText(`${englishCopy.branch}: draft`).length).toBeGreaterThan(0);
+    expect(screen.getByText("Sync: Synced")).toBeInTheDocument();
+    expect(screen.getByText("Save: No uncommitted changes")).toBeInTheDocument();
+    expect(screen.getAllByText("Version: draft").length).toBeGreaterThan(0);
   });
 
   it("switches to branch mode and shows a branch list with right-side preview details", async () => {
@@ -232,12 +245,12 @@ describe("WorkbenchShell", () => {
 
     render(<WorkbenchShell {...workbenchProps} />);
 
-    fireEvent.click(screen.getByRole("button", { name: "分支" }));
+    fireEvent.click(screen.getByRole("button", { name: workbenchProps.copy.branches }));
 
-    expect(screen.getByRole("button", { name: "分支" })).toHaveAttribute("aria-pressed", "true");
-    expect(screen.getByRole("heading", { name: "分支列表" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: workbenchProps.copy.branches })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("heading", { name: workbenchProps.copy.branchList })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /draft/ })).toHaveAttribute("aria-current", "true");
-    expect(screen.getAllByText("当前分支").length).toBeGreaterThan(0);
+    expect(screen.getAllByText(workbenchProps.copy.currentBranch).length).toBeGreaterThan(0);
     expect(screen.getByRole("heading", { name: "draft" })).toBeInTheDocument();
     expect(screen.getByText("Li Ming")).toBeInTheDocument();
     expect(screen.getByText("Head commit")).toBeInTheDocument();
@@ -292,11 +305,11 @@ describe("WorkbenchShell", () => {
 
     render(<WorkbenchShell {...workbenchProps} />);
 
-    fireEvent.click(screen.getByRole("button", { name: "提交检查点" }));
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
 
-    await waitFor(() => expect(screen.getByText("保存: saved_to_workspace")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText("保存: 无未提交更改")).toBeInTheDocument());
     expect(screen.getByText("预览任务: job_preview_1")).toBeInTheDocument();
-    expect(screen.getByText("检查点: abc1234")).toBeInTheDocument();
+    expect(screen.getByText(`${workbenchProps.copy.checkpoint}: abc1234`)).toBeInTheDocument();
 
     const autosaveCall = calls.find((call) => call.url === "/api/documents/doc_1/autosave");
     expect(autosaveCall).toBeDefined();
@@ -354,7 +367,7 @@ describe("WorkbenchShell", () => {
     fireEvent.change(screen.getByLabelText("Markdown section editor"), {
       target: { value: "# Scope\n\nUpdated scope." },
     });
-    fireEvent.click(screen.getByRole("button", { name: "提交检查点" }));
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
 
     await waitFor(() => expect(screen.getByText("预览任务: job_preview_2")).toBeInTheDocument());
     const autosaveCall = calls.findLast((call) => call.url === "/api/documents/doc_1/autosave");
@@ -401,10 +414,188 @@ describe("WorkbenchShell", () => {
 
     render(<WorkbenchShell {...workbenchProps} />);
 
-    fireEvent.click(screen.getByRole("button", { name: "提交检查点" }));
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
 
     await waitFor(() => {
       expect(screen.getByText("保存错误: Document manifest not found")).toBeInTheDocument();
+    });
+  });
+
+  it("defaults autosave on and keeps the outline title in sync with the first markdown heading", async () => {
+    vi.useFakeTimers();
+    const { calls } = mockWorkbenchFetch((url) => {
+      if (url === "/api/locks") {
+        return lockResponse();
+      }
+
+      if (url === "/api/documents/doc_1/autosave") {
+        return jsonResponse({
+          saveState: "saved_to_workspace",
+          previewJobId: "job_autosave_1",
+          checkpointCommit: "auto123",
+        });
+      }
+
+      if (url.startsWith("/api/documents/doc_1/preview-config")) {
+        return jsonResponse({
+          documentType: "word",
+          document: {
+            fileType: "docx",
+            key: "doc_1",
+            title: "Real Contract.docx",
+            url: "/snapshots/doc_1.docx",
+            permissions: {
+              edit: false,
+              download: true,
+              print: true,
+            },
+          },
+          editorConfig: {
+            mode: "view",
+          },
+        });
+      }
+
+      return jsonResponse({ error: `Unexpected request to ${url}` }, 500);
+    });
+
+    render(<WorkbenchShell {...workbenchProps} />);
+
+    expect(screen.getByRole("button", { name: "自动保存: 开" })).toHaveAttribute("aria-pressed", "true");
+
+    fireEvent.change(screen.getByLabelText("Markdown section editor"), {
+      target: { value: "## Updated Intro\n\nInitial terms.\n\n### Review notes" },
+    });
+
+    expect(screen.getByRole("button", { name: "Updated Intro" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Review notes" })).toBeInTheDocument();
+    expect(screen.getByText("当前版本: draft *")).toBeInTheDocument();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(900);
+    });
+
+    expect(screen.getByText("预览任务: job_autosave_1")).toBeInTheDocument();
+    const autosaveCall = calls.findLast((call) => call.url === "/api/documents/doc_1/autosave");
+    expect(autosaveCall).toBeDefined();
+    expect(requestBody(autosaveCall as FetchCall)).toMatchObject({
+      branchId: "branch_1",
+      sectionId: "sec_1",
+      markdown: "## Updated Intro\n\nInitial terms.\n\n### Review notes",
+    });
+    expect(screen.getByText("当前版本: draft")).toBeInTheDocument();
+  });
+
+  it("switches markdown between edit and preview modes", async () => {
+    mockWorkbenchFetch((url) => {
+      if (url === "/api/locks") {
+        return lockResponse();
+      }
+
+      if (url.startsWith("/api/documents/doc_1/preview-config")) {
+        return jsonResponse({
+          documentType: "word",
+          document: {
+            fileType: "docx",
+            key: "doc_1",
+            title: "Real Contract.docx",
+            url: "/snapshots/doc_1.docx",
+            permissions: {
+              edit: false,
+              download: true,
+              print: true,
+            },
+          },
+          editorConfig: {
+            mode: "view",
+          },
+        });
+      }
+
+      return jsonResponse({ error: `Unexpected request to ${url}` }, 500);
+    });
+
+    render(<WorkbenchShell {...workbenchProps} />);
+
+    fireEvent.change(screen.getByLabelText("Markdown section editor"), {
+      target: { value: "# Preview Title\n\n- First item\n- Second item" },
+    });
+    fireEvent.click(screen.getByRole("tab", { name: /预览/ }));
+
+    expect(screen.queryByLabelText("Markdown section editor")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Markdown 预览")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Preview Title" })).toBeInTheDocument();
+    expect(screen.getByText("First item")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("tab", { name: /编辑/ }));
+
+    expect(screen.getByLabelText("Markdown section editor")).toHaveValue("# Preview Title\n\n- First item\n- Second item");
+  });
+
+  it("can disable autosave while keeping Ctrl+S as a manual save shortcut", async () => {
+    vi.useFakeTimers();
+    const { calls } = mockWorkbenchFetch((url) => {
+      if (url === "/api/locks") {
+        return lockResponse();
+      }
+
+      if (url === "/api/documents/doc_1/autosave") {
+        return jsonResponse({
+          saveState: "saved_to_workspace",
+          previewJobId: "job_shortcut_1",
+          checkpointCommit: "shortcut123",
+        });
+      }
+
+      if (url.startsWith("/api/documents/doc_1/preview-config")) {
+        return jsonResponse({
+          documentType: "word",
+          document: {
+            fileType: "docx",
+            key: "doc_1",
+            title: "Real Contract.docx",
+            url: "/snapshots/doc_1.docx",
+            permissions: {
+              edit: false,
+              download: true,
+              print: true,
+            },
+          },
+          editorConfig: {
+            mode: "view",
+          },
+        });
+      }
+
+      return jsonResponse({ error: `Unexpected request to ${url}` }, 500);
+    });
+
+    render(<WorkbenchShell {...workbenchProps} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "自动保存: 开" }));
+    expect(screen.getByRole("button", { name: "自动保存: 关" })).toHaveAttribute("aria-pressed", "false");
+
+    fireEvent.change(screen.getByLabelText("Markdown section editor"), {
+      target: { value: "# Intro\n\nManual shortcut save." },
+    });
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1_000);
+    });
+    expect(calls.filter((call) => call.url === "/api/documents/doc_1/autosave")).toHaveLength(0);
+
+    vi.useRealTimers();
+    await act(async () => {
+      fireEvent.keyDown(window, { key: "s", ctrlKey: true });
+    });
+
+    await waitFor(() => expect(screen.getByText("预览任务: job_shortcut_1")).toBeInTheDocument());
+    const autosaveCall = calls.findLast((call) => call.url === "/api/documents/doc_1/autosave");
+    expect(autosaveCall).toBeDefined();
+    expect(requestBody(autosaveCall as FetchCall)).toMatchObject({
+      branchId: "branch_1",
+      sectionId: "sec_1",
+      markdown: "# Intro\n\nManual shortcut save.",
     });
   });
 });

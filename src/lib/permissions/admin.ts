@@ -1,4 +1,5 @@
 import type { PermissionAction, PermissionScope } from "@/src/lib/domain/types";
+import { recordAuditEvent } from "@/src/lib/admin/audit-service";
 import { prisma } from "@/src/lib/prisma";
 import type { PermissionPrincipalType } from "@/src/lib/permissions/permissions";
 
@@ -17,6 +18,7 @@ export interface CreateDocumentPermissionGrantInput {
   scope: PermissionScope;
   branchId?: string | null;
   sectionId?: string | null;
+  actorUserId?: string | null;
 }
 
 export async function createDocumentPermissionGrant(
@@ -49,7 +51,7 @@ export async function createDocumentPermissionGrant(
     sectionId: input.sectionId,
   });
 
-  return prisma.permissionGrant.create({
+  const grant = await prisma.permissionGrant.create({
     data: {
       organizationId: document.organizationId,
       principalType: input.principalType,
@@ -59,18 +61,56 @@ export async function createDocumentPermissionGrant(
       scopeId,
     },
   });
+
+  await recordAuditEvent({
+    organizationId: document.organizationId,
+    documentId,
+    userId: input.actorUserId ?? null,
+    action: "permission.created",
+    entityType: "permission_grant",
+    entityId: grant.id,
+    metadata: {
+      principalType: input.principalType,
+      principalId,
+      action: input.action,
+      scope: input.scope,
+      scopeId,
+    },
+  });
+
+  return grant;
 }
 
-export async function revokePermissionGrant(grantId: string) {
+export async function revokePermissionGrant(
+  grantId: string,
+  options: { actorUserId?: string | null } = {},
+) {
   const id = grantId.trim();
 
   if (!id) {
     throw new PermissionAdminError("grantId is required");
   }
 
-  return prisma.permissionGrant.delete({
+  const grant = await prisma.permissionGrant.delete({
     where: { id },
   });
+
+  await recordAuditEvent({
+    organizationId: grant.organizationId,
+    userId: options.actorUserId ?? null,
+    action: "permission.revoked",
+    entityType: "permission_grant",
+    entityId: grant.id,
+    metadata: {
+      principalType: grant.principalType,
+      principalId: grant.principalId,
+      action: grant.action,
+      scope: grant.scope,
+      scopeId: grant.scopeId,
+    },
+  });
+
+  return grant;
 }
 
 export async function loadDocumentPermissionAdminData(documentId: string) {

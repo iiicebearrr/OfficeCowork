@@ -19,6 +19,7 @@ export function AppShell({
   actions,
   children,
   description,
+  hidePageHeader = false,
   locale,
   meta,
   title,
@@ -27,6 +28,7 @@ export function AppShell({
   actions?: ReactNode;
   children: ReactNode;
   description?: string;
+  hidePageHeader?: boolean;
   locale?: UiLocale;
   meta?: string;
   title: string;
@@ -69,22 +71,24 @@ export function AppShell({
             <AppShellNav locale={copy.locale} user={resolvedUser} />
           </div>
         </header>
-        <section className="w-full max-w-none px-3 py-5 sm:px-4 xl:px-5">
-          <div className="flex flex-col gap-4 border-b border-border pb-5 lg:flex-row lg:items-end lg:justify-between">
-            <div>
-              <h1 className="text-2xl font-semibold leading-tight text-foreground sm:text-3xl">
-                {resolvedTitle}
-              </h1>
-              {resolvedDescription ? (
-                <p className="mt-2 max-w-[68ch] text-sm leading-6 text-muted-foreground">
-                  {resolvedDescription}
-                </p>
-              ) : null}
-              {meta ? <p className="mt-3 text-xs font-medium text-muted-foreground">{meta}</p> : null}
+        <section className="w-full max-w-none px-3 py-4 sm:px-4 xl:px-5">
+          {hidePageHeader ? null : (
+            <div className="flex flex-col gap-4 border-b border-border pb-5 lg:flex-row lg:items-end lg:justify-between">
+              <div>
+                <h1 className="text-2xl font-semibold leading-tight text-foreground sm:text-3xl">
+                  {resolvedTitle}
+                </h1>
+                {resolvedDescription ? (
+                  <p className="mt-2 max-w-[68ch] text-sm leading-6 text-muted-foreground">
+                    {resolvedDescription}
+                  </p>
+                ) : null}
+                {meta ? <p className="mt-3 text-xs font-medium text-muted-foreground">{meta}</p> : null}
+              </div>
+              {actions ? <div className="shrink-0">{actions}</div> : null}
             </div>
-            {actions ? <div className="shrink-0">{actions}</div> : null}
-          </div>
-          <div className="mt-6">{children}</div>
+          )}
+          <div className={hidePageHeader ? undefined : "mt-6"}>{children}</div>
         </section>
       </main>
     </>

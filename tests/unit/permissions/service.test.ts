@@ -2,6 +2,12 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const fakeDb = vi.hoisted(() => {
   const prisma = {
+    document: {
+      findFirst: vi.fn(),
+    },
+    branch: {
+      findFirst: vi.fn(),
+    },
     teamMembership: {
       findMany: vi.fn(),
     },
@@ -14,6 +20,8 @@ const fakeDb = vi.hoisted(() => {
   return {
     prisma,
     reset() {
+      prisma.document.findFirst.mockReset();
+      prisma.branch.findFirst.mockReset();
       prisma.teamMembership.findMany.mockReset();
       prisma.permissionGrant.findFirst.mockReset();
       prisma.permissionGrant.findMany.mockReset();
@@ -33,6 +41,8 @@ import {
 
 beforeEach(() => {
   fakeDb.reset();
+  fakeDb.prisma.document.findFirst.mockResolvedValue(null);
+  fakeDb.prisma.branch.findFirst.mockResolvedValue(null);
   fakeDb.prisma.permissionGrant.findFirst.mockResolvedValue({ id: "grant_1" });
   fakeDb.prisma.teamMembership.findMany.mockResolvedValue([]);
   fakeDb.prisma.permissionGrant.findMany.mockResolvedValue([]);
@@ -142,6 +152,49 @@ describe("evaluatePermission", () => {
     })).resolves.toEqual({
       allowed: false,
       reason: "no_grants_configured",
+    });
+  });
+
+  it("allows a document creator to administer their own document even when unrelated grants exist", async () => {
+    fakeDb.prisma.document.findFirst.mockResolvedValue({ id: "doc_1" });
+
+    await expect(evaluatePermission({
+      userId: "u1",
+      action: "merge",
+      target: { documentId: "doc_1" },
+    })).resolves.toEqual({
+      allowed: true,
+      reason: "owner",
+    });
+
+    expect(fakeDb.prisma.document.findFirst).toHaveBeenCalledWith({
+      where: {
+        id: "doc_1",
+        createdByUserId: "u1",
+      },
+      select: { id: true },
+    });
+  });
+
+  it("allows a branch owner to edit their branch even when no explicit grant matches", async () => {
+    fakeDb.prisma.branch.findFirst.mockResolvedValue({ id: "branch_1" });
+
+    await expect(evaluatePermission({
+      userId: "u1",
+      action: "edit",
+      target: { documentId: "doc_1", branchId: "branch_1", sectionId: "sec_1" },
+    })).resolves.toEqual({
+      allowed: true,
+      reason: "owner",
+    });
+
+    expect(fakeDb.prisma.branch.findFirst).toHaveBeenCalledWith({
+      where: {
+        id: "branch_1",
+        documentId: "doc_1",
+        ownerUserId: "u1",
+      },
+      select: { id: true },
     });
   });
 });

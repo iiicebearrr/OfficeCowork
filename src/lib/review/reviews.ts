@@ -1,4 +1,6 @@
+import { recordAuditEvent } from "@/src/lib/admin/audit-service";
 import { prisma } from "@/src/lib/prisma";
+import { requirePermission } from "@/src/lib/permissions/service";
 
 export interface ReviewRecord {
   id: string;
@@ -140,6 +142,16 @@ export async function getOrCreateOpenReview(
     throw new ReviewWorkflowError("Document branch not found", 404);
   }
 
+  await requirePermission({
+    userId: input.requestedByUserId,
+    action: "edit",
+    target: {
+      documentId,
+      branchId: branch.id,
+    },
+    allowDevFallbackWhenNoGrants: true,
+  });
+
   const existingReview = await repository.findOpenReview({
     documentId,
     branchId: branch.id,
@@ -149,11 +161,24 @@ export async function getOrCreateOpenReview(
     return existingReview;
   }
 
-  return repository.createReview({
+  const review = await repository.createReview({
     documentId,
     branchId: branch.id,
     requestedByUserId: input.requestedByUserId,
   });
+
+  await recordAuditEvent({
+    documentId,
+    userId: input.requestedByUserId,
+    action: "review.requested",
+    entityType: "review",
+    entityId: review.id,
+    metadata: {
+      branchId: branch.id,
+    },
+  });
+
+  return review;
 }
 
 export async function getMergeableReview(
@@ -226,11 +251,34 @@ export async function approveReview(input: {
     throw new ReviewWorkflowError("Merged reviews cannot be approved", 409);
   }
 
-  return prisma.review.update({
+  await requirePermission({
+    userId: reviewerUserId,
+    action: "review",
+    target: {
+      documentId,
+      branchId: review.branchId,
+    },
+    allowDevFallbackWhenNoGrants: true,
+  });
+
+  const approvedReview = await prisma.review.update({
     where: { id: review.id },
     data: {
       status: "approved",
       reviewerUserId,
     },
   });
+
+  await recordAuditEvent({
+    documentId,
+    userId: reviewerUserId,
+    action: "review.approved",
+    entityType: "review",
+    entityId: approvedReview.id,
+    metadata: {
+      branchId: approvedReview.branchId,
+    },
+  });
+
+  return approvedReview;
 }

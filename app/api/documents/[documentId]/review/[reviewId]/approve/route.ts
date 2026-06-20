@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 
 import { getDevUserId } from "@/src/lib/auth/dev-session";
+import { PermissionDeniedError } from "@/src/lib/permissions/service";
 import { approveReview, ReviewWorkflowError } from "@/src/lib/review/reviews";
 
 export async function POST(
@@ -25,6 +26,9 @@ export async function POST(
   } catch (error) {
     if (error instanceof ReviewWorkflowError) {
       return NextResponse.json({ error: error.message }, { status: error.status });
+    }
+    if (error instanceof PermissionDeniedError) {
+      return NextResponse.json({ error: "permission_denied" }, { status: error.status });
     }
 
     throw error;

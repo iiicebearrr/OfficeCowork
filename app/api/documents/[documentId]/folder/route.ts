@@ -17,12 +17,14 @@ export async function PATCH(
     const document = await moveDocumentToFolder({
       documentId,
       folderId: body && typeof body.folderId === "string" ? body.folderId : null,
+      sortOrder: body && typeof body.sortOrder === "number" ? body.sortOrder : null,
     });
 
     return NextResponse.json({
       document: {
         id: document.id,
         folderId: document.folderId,
+        sortOrder: document.sortOrder,
       },
     });
   } catch (error) {

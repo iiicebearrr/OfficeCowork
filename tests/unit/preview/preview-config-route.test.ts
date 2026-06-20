@@ -20,6 +20,30 @@ describe("GET /api/documents/[documentId]/preview-config", () => {
     expect(config.document.url).toBe(
       "https://office.example/api/snapshots/doc%201/feature%2Fimport%20%26%20revise/rev%2Fone/preview.docx",
     );
+    expect(config.snapshotDownloadUrl).toBe(
+      "https://office.example/api/snapshots/doc%201/feature%2Fimport%20%26%20revise/rev%2Fone/preview.docx",
+    );
+  });
+
+  it("uses a container-reachable document URL for OnlyOffice while keeping the browser download URL public", async () => {
+    vi.stubEnv("APP_PUBLIC_URL", "http://localhost:3100");
+    vi.stubEnv("ONLYOFFICE_PUBLIC_URL", "http://localhost:8080");
+
+    const response = await GET(new Request(
+      "http://localhost:3100/api/documents/doc_1/preview-config?branchId=draft&revision=latest",
+    ), {
+      params: Promise.resolve({ documentId: "doc_1" }),
+    });
+
+    expect(response.status).toBe(200);
+    const config = await response.json();
+    expect(config.document.url).toBe(
+      "http://host.docker.internal:3100/api/snapshots/doc_1/draft/latest/preview.docx",
+    );
+    expect(config.snapshotDownloadUrl).toBe(
+      "http://localhost:3100/api/snapshots/doc_1/draft/latest/preview.docx",
+    );
+    expect(config.documentServerUrl).toBe("http://localhost:8080");
   });
 
   it.each([

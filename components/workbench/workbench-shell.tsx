@@ -1,9 +1,14 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Bell, FileText, GitBranch, Menu, Search, ShieldCheck, Star, Users } from "lucide-react";
+import { FileText, GitBranch } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Separator } from "@/components/ui/separator";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
 import type { DocumentBranchListItem } from "@/src/lib/documents/branches";
 import type { UiCopy, UiLocale } from "@/src/lib/ui/i18n";
 import { BranchWorkspaceView } from "./branch-workspace-view";
@@ -103,6 +108,20 @@ export interface WorkbenchShellSection {
   level: number;
   titlePath: string[];
   markdown: string;
+  outlineItems?: WorkbenchOutlineItem[];
+}
+
+export interface WorkbenchOutlineItem {
+  id: string;
+  title: string;
+  level: number;
+  line: number;
+}
+
+export interface EditorFocusTarget {
+  sectionId: string;
+  line: number;
+  token: number;
 }
 
 export interface WorkbenchShellProps {
@@ -122,6 +141,24 @@ export interface WorkbenchShellProps {
 type WorkbenchMode = "document" | "branches";
 
 const AUTOSAVE_DEBOUNCE_MS = 900;
+
+function workbenchLocalCopy(locale: UiLocale) {
+  if (locale === "en") {
+    return {
+      autoSaveOff: "Autosave: Off",
+      autoSaveOn: "Autosave: On",
+      sync: "Sync",
+      version: "Version",
+    };
+  }
+
+  return {
+    autoSaveOff: "自动保存: 关",
+    autoSaveOn: "自动保存: 开",
+    sync: "同步",
+    version: "当前版本",
+  };
+}
 
 async function postJson<TResponse>(url: string, body: Record<string, unknown>) {
   const response = await fetch(url, {
@@ -182,16 +219,49 @@ export function WorkbenchShell({
     Object.fromEntries(sections.map((section) => [section.id, section.markdown]))
   ));
   const [saveStatus, setSaveStatus] = useState<SaveStatus>({ state: "current" });
-  const [lockStatus, setLockStatus] = useState<LockStatus>({ state: "idle" });
+  const [, setLockStatus] = useState<LockStatus>({ state: "idle" });
+  const [autoSaveEnabled, setAutoSaveEnabled] = useState(true);
+  const [dirtySectionIds, setDirtySectionIds] = useState<Set<string>>(() => new Set());
+  const [editorFocusTarget, setEditorFocusTarget] = useState<EditorFocusTarget | null>(null);
 
+  const localCopy = useMemo(() => workbenchLocalCopy(locale), [locale]);
   const documentPath = useMemo(() => encodeURIComponent(documentId), [documentId]);
   const branchId = branch.id;
+  const editorFocusTokenRef = useRef(0);
+  const visibleSections = useMemo(() => (
+    sections.map((section) => {
+      const outlineItems = parseMarkdownOutline(sectionMarkdownById[section.id] ?? section.markdown);
+      const heading = outlineItems[0]?.title ?? null;
+
+      if (!heading || heading === section.title) {
+        return {
+          ...section,
+          outlineItems,
+        };
+      }
+
+      return {
+        ...section,
+        title: heading,
+        titlePath: section.titlePath.length > 0
+          ? [...section.titlePath.slice(0, -1), heading]
+          : [heading],
+        outlineItems,
+      };
+    })
+  ), [sectionMarkdownById, sections]);
   const selectedSection = useMemo(() => (
-    sections.find((section) => section.id === selectedSectionId) ?? sections[0] ?? null
-  ), [sections, selectedSectionId]);
+    visibleSections.find((section) => section.id === selectedSectionId) ?? visibleSections[0] ?? null
+  ), [selectedSectionId, visibleSections]);
   const sectionId = selectedSection?.id ?? "";
   const markdown = sectionId ? sectionMarkdownById[sectionId] ?? "" : "";
+  const hasUnsavedChanges = dirtySectionIds.size > 0;
   const autosaveTimerRef = useRef<number | null>(null);
+  const sectionMarkdownByIdRef = useRef(sectionMarkdownById);
+
+  useEffect(() => {
+    sectionMarkdownByIdRef.current = sectionMarkdownById;
+  }, [sectionMarkdownById]);
 
   const acquireLock = useCallback(async () => {
     if (!sectionId) {
@@ -230,6 +300,15 @@ export function WorkbenchShell({
       ...current,
       [sectionId]: value,
     }));
+    setDirtySectionIds((current) => {
+      if (!sectionId) {
+        return current;
+      }
+
+      const next = new Set(current);
+      next.add(sectionId);
+      return next;
+    });
     setSaveStatus((current) => ({
       ...current,
       state: "dirty",
@@ -237,13 +316,28 @@ export function WorkbenchShell({
     }));
   }, [sectionId]);
 
-  const selectSection = useCallback((nextSectionId: string) => {
+  const selectSection = useCallback((nextSectionId: string, line?: number) => {
     setSelectedSectionId(nextSectionId);
+    setEditorFocusTarget(typeof line === "number"
+      ? {
+          sectionId: nextSectionId,
+          line,
+          token: ++editorFocusTokenRef.current,
+        }
+      : null);
     setSaveStatus((current) => ({
       ...current,
-      state: current.state === "saving" ? current.state : "current",
+      state: current.state === "saving"
+        ? current.state
+        : dirtySectionIds.has(nextSectionId)
+          ? "dirty"
+          : "current",
       error: undefined,
     }));
+  }, [dirtySectionIds]);
+
+  const toggleAutoSave = useCallback(() => {
+    setAutoSaveEnabled((current) => !current);
   }, []);
 
   const saveMarkdown = useCallback(async () => {
@@ -254,6 +348,9 @@ export function WorkbenchShell({
       });
       return;
     }
+
+    const savedSectionId = sectionId;
+    const savedMarkdown = markdown;
 
     setSaveStatus((current) => ({
       ...current,
@@ -266,15 +363,29 @@ export function WorkbenchShell({
         `/api/documents/${documentPath}/autosave`,
         {
           branchId,
-          sectionId,
-          markdown,
+          sectionId: savedSectionId,
+          markdown: savedMarkdown,
         },
       );
 
+      const currentMarkdown = sectionMarkdownByIdRef.current[savedSectionId] ?? "";
+      const sectionStillDirty = currentMarkdown !== savedMarkdown;
+
+      setDirtySectionIds((current) => {
+        if (sectionStillDirty) {
+          return current;
+        }
+
+        const next = new Set(current);
+        next.delete(savedSectionId);
+        return next;
+      });
       setSaveStatus({
-        state: result.saveState === "saved_to_workspace"
-          ? "saved_to_workspace"
-          : "current",
+        state: sectionStillDirty
+          ? "dirty"
+          : result.saveState === "saved_to_workspace"
+            ? "saved_to_workspace"
+            : "current",
         previewJobId: result.previewJobId,
         checkpointCommit: result.checkpointCommit,
       });
@@ -288,7 +399,7 @@ export function WorkbenchShell({
   }, [branchId, copy.noSectionSelected, documentPath, markdown, sectionId]);
 
   useEffect(() => {
-    if (saveStatus.state !== "dirty" || !sectionId) {
+    if (!autoSaveEnabled || saveStatus.state !== "dirty" || !sectionId) {
       return;
     }
 
@@ -307,14 +418,19 @@ export function WorkbenchShell({
         autosaveTimerRef.current = null;
       }
     };
-  }, [saveStatus.state, sectionId, markdown, saveMarkdown]);
+  }, [autoSaveEnabled, saveStatus.state, sectionId, markdown, saveMarkdown]);
 
-  const headerActions = [
-    { icon: Search, label: copy.search },
-    { icon: Bell, label: copy.notifications },
-    { icon: Users, label: copy.collaborators },
-    { icon: ShieldCheck, label: copy.permissions },
-  ];
+  useEffect(() => {
+    const handleSaveShortcut = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") {
+        event.preventDefault();
+        void saveMarkdown();
+      }
+    };
+
+    window.addEventListener("keydown", handleSaveShortcut);
+    return () => window.removeEventListener("keydown", handleSaveShortcut);
+  }, [saveMarkdown]);
 
   return (
     <div className="grid h-screen overflow-hidden grid-rows-[64px_minmax(0,1fr)_34px] bg-background text-foreground">
@@ -326,62 +442,40 @@ export function WorkbenchShell({
             </div>
             <span className="text-lg font-semibold text-primary">OfficeCowork</span>
           </div>
-          <Button aria-label={copy.toggleNavigation} size="icon" title={copy.toggleNavigation} type="button" variant="ghost">
-            <Menu />
-          </Button>
-          <div className="hidden min-w-0 items-center gap-2 md:flex">
+          <div className="flex min-w-0 items-center gap-2">
             <h1 className="truncate text-lg font-semibold">{title}</h1>
-            <Star className="text-muted-foreground" size={17} />
             <div className="ml-3 flex items-center gap-2 rounded-md border border-border bg-muted px-3 py-1.5 text-sm">
-              <GitBranch size={15} className="text-muted-foreground" />
+              <GitBranch className="text-muted-foreground" />
               <span>{copy.branch}: {branch.name}</span>
             </div>
           </div>
         </div>
-        <div className="flex items-center gap-1 text-muted-foreground">
-          {headerActions.map(({ icon: Icon, label }) => (
-            <Button
-              aria-label={label}
-              className="hidden sm:inline-flex"
-              key={label}
-              size="icon"
-              title={label}
-              type="button"
-              variant="ghost"
-            >
-              <Icon size={17} />
-            </Button>
-          ))}
-          <div className="ml-1 grid size-9 place-items-center rounded-full bg-muted text-sm font-medium text-foreground">
-            AB
-          </div>
-        </div>
       </header>
 
-      <div className="grid min-h-0 grid-cols-[86px_minmax(0,1fr)] overflow-hidden">
+      <div className="grid min-h-0 grid-cols-[64px_minmax(0,1fr)] overflow-hidden">
         <nav className="flex min-h-0 flex-col border-r border-border bg-card">
-          <div className="flex flex-1 flex-col gap-2 p-2">
-            <WorkspaceModeButton
-              active={mode === "document"}
-              icon={<FileText className="size-4" />}
-              label={copy.currentDocument}
-              onClick={() => setMode("document")}
-            />
-            <WorkspaceModeButton
-              active={mode === "branches"}
-              icon={<GitBranch className="size-4" />}
-              label={copy.branches}
-              onClick={() => setMode("branches")}
-            />
-          </div>
-          <Separator />
-          <div className="px-2 py-3 text-center text-[11px] text-muted-foreground">
-            {copy.workbench}
-          </div>
+          <TooltipProvider>
+            <div className="flex flex-1 flex-col items-center gap-2 p-2">
+              <WorkspaceModeButton
+                active={mode === "document"}
+                icon={<FileText />}
+                label={copy.currentDocument}
+                onClick={() => setMode("document")}
+              />
+              <WorkspaceModeButton
+                active={mode === "branches"}
+                icon={<GitBranch />}
+                label={copy.branches}
+                onClick={() => setMode("branches")}
+              />
+            </div>
+          </TooltipProvider>
         </nav>
 
         {mode === "document" ? (
           <DocumentWorkspaceView
+            autoSaveEnabled={autoSaveEnabled}
+            autoSaveLabel={autoSaveEnabled ? localCopy.autoSaveOn : localCopy.autoSaveOff}
             branchId={branch.id}
             branchName={branch.name}
             copy={copy}
@@ -390,10 +484,12 @@ export function WorkbenchShell({
             onChangeMarkdown={handleMarkdownChange}
             onSaveMarkdown={saveMarkdown}
             onSelectSection={selectSection}
+            onToggleAutoSave={toggleAutoSave}
             saveStatus={saveStatus}
             sectionTitle={selectedSection?.title ?? copy.noSectionSelected}
-            sections={sections}
+            sections={visibleSections}
             selectedSectionId={sectionId}
+            editorFocusTarget={editorFocusTarget?.sectionId === sectionId ? editorFocusTarget : null}
             title={title}
           />
         ) : (
@@ -402,20 +498,49 @@ export function WorkbenchShell({
             copy={copy}
             currentBranchId={branch.id}
             locale={locale}
-            sections={sections}
+            sections={visibleSections}
           />
         )}
       </div>
 
       <StatusBar
-        branchId={branch.name}
         copy={copy}
-        lockStatus={lockStatus}
-        onAcquireLock={acquireLock}
+        hasUnsavedChanges={hasUnsavedChanges}
+        locale={locale}
         saveStatus={saveStatus}
+        syncLabel={localCopy.sync}
+        versionLabel={localCopy.version}
+        versionName={branch.name}
       />
     </div>
   );
+}
+
+function parseMarkdownOutline(markdown: string): WorkbenchOutlineItem[] {
+  return markdown.split("\n").flatMap((line, index) => {
+    const match = line.match(/^(#{1,6})\s+(.+?)\s*#*\s*$/);
+    const title = match?.[2]?.trim();
+
+    if (!match || !title) {
+      return [];
+    }
+
+    return [{
+      id: `${index + 1}-${slugHeading(title)}`,
+      title,
+      level: match[1].length,
+      line: index + 1,
+    }];
+  });
+}
+
+function slugHeading(value: string) {
+  return value
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9\u4e00-\u9fff]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    || "heading";
 }
 
 function WorkspaceModeButton({
@@ -430,18 +555,22 @@ function WorkspaceModeButton({
   onClick: () => void;
 }) {
   return (
-    <button
-      aria-pressed={active}
-      className={`flex min-h-16 flex-col items-center justify-center gap-1 rounded-md px-2 text-[11px] font-medium transition ${
-        active
-          ? "bg-primary text-primary-foreground"
-          : "text-muted-foreground hover:bg-muted hover:text-foreground"
-      }`}
-      onClick={onClick}
-      type="button"
-    >
-      {icon}
-      <span className="leading-tight">{label}</span>
-    </button>
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Button
+          aria-label={label}
+          aria-pressed={active}
+          onClick={onClick}
+          size="icon-lg"
+          type="button"
+          variant={active ? "default" : "ghost"}
+        >
+          {icon}
+        </Button>
+      </TooltipTrigger>
+      <TooltipContent side="right" sideOffset={6}>
+        {label}
+      </TooltipContent>
+    </Tooltip>
   );
 }

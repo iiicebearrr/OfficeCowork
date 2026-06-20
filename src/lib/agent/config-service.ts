@@ -1,4 +1,5 @@
 import { prisma } from "@/src/lib/prisma";
+import { recordAuditEvent } from "@/src/lib/admin/audit-service";
 import {
   AgentProviderConfigurationError,
   OpenAICompatibleAgentProvider,
@@ -26,6 +27,7 @@ export interface AgentProviderInput {
   model: string;
   secretRef: string;
   enabled: boolean;
+  actorUserId?: string | null;
 }
 
 export interface AgentInput {
@@ -35,6 +37,7 @@ export interface AgentInput {
   purpose: string;
   systemPrompt: string;
   enabled: boolean;
+  actorUserId?: string | null;
 }
 
 export async function listAgentConfiguration(organizationId: string) {
@@ -73,7 +76,7 @@ export async function listAgentConfiguration(organizationId: string) {
 }
 
 export async function createAgentProvider(input: AgentProviderInput) {
-  return prisma.agentProvider.create({
+  const provider = await prisma.agentProvider.create({
     data: {
       organizationId: input.organizationId,
       type: normalizeProviderType(input.type),
@@ -85,10 +88,26 @@ export async function createAgentProvider(input: AgentProviderInput) {
       defaultParams: { temperature: 0.2 },
     },
   });
+
+  await recordAuditEvent({
+    organizationId: input.organizationId,
+    userId: input.actorUserId ?? null,
+    action: "agent_provider.created",
+    entityType: "agent_provider",
+    entityId: provider.id,
+    metadata: {
+      name: provider.name,
+      type: provider.type,
+      model: provider.model,
+      enabled: provider.enabled,
+    },
+  });
+
+  return provider;
 }
 
 export async function createAgent(input: AgentInput) {
-  return prisma.agent.create({
+  const agent = await prisma.agent.create({
     data: {
       organizationId: input.organizationId,
       providerId: input.providerId,
@@ -102,6 +121,22 @@ export async function createAgent(input: AgentInput) {
       enabled: input.enabled,
     },
   });
+
+  await recordAuditEvent({
+    organizationId: input.organizationId,
+    userId: input.actorUserId ?? null,
+    action: "agent.created",
+    entityType: "agent",
+    entityId: agent.id,
+    metadata: {
+      providerId: input.providerId,
+      name: agent.name,
+      purpose: agent.purpose,
+      enabled: agent.enabled,
+    },
+  });
+
+  return agent;
 }
 
 export async function loadDefaultSectionDiffProvider(

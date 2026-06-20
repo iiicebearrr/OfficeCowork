@@ -112,6 +112,10 @@ model Document {
   folder          DocumentFolder? @relation(fields: [folderId], references: [id], onDelete: SetNull)
   title           String
   repoPath        String
+  sortOrder       Int             @default(0)
+  deletedAt       DateTime?
+  trashExpiresAt  DateTime?
+  deletedByUserId String?
   createdByUserId String?
   createdBy       User?           @relation("DocumentCreator", fields: [createdByUserId], references: [id], onDelete: SetNull)
   createdAt       DateTime        @default(now())
@@ -125,7 +129,10 @@ model Document {
   auditEvents     AuditEvent[]
 
   @@index([organizationId])
+  @@index([organizationId, deletedAt])
   @@index([folderId])
+  @@index([folderId, sortOrder])
+  @@index([trashExpiresAt])
   @@index([createdByUserId])
 }
 
@@ -137,6 +144,7 @@ model DocumentFolder {
   parent          DocumentFolder?  @relation("DocumentFolderHierarchy", fields: [parentId], references: [id], onDelete: Cascade)
   children        DocumentFolder[] @relation("DocumentFolderHierarchy")
   name            String
+  sortOrder       Int              @default(0)
   createdByUserId String?
   createdBy       User?            @relation("DocumentFolderCreator", fields: [createdByUserId], references: [id], onDelete: SetNull)
   createdAt       DateTime         @default(now())
@@ -145,6 +153,7 @@ model DocumentFolder {
 
   @@index([organizationId])
   @@index([parentId])
+  @@index([parentId, sortOrder])
 }
 
 model Section {

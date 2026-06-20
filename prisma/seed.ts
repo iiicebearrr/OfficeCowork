@@ -24,12 +24,44 @@ async function main() {
     },
   });
 
+  const adminTeam = await prisma.team.upsert({
+    where: {
+      id: "dev-team-admins",
+    },
+    update: {
+      organizationId: organization.id,
+      name: "Administrators",
+    },
+    create: {
+      id: "dev-team-admins",
+      organizationId: organization.id,
+      name: "Administrators",
+    },
+  });
+
+  await prisma.teamMembership.upsert({
+    where: {
+      teamId_userId: {
+        teamId: adminTeam.id,
+        userId,
+      },
+    },
+    update: {
+      role: "admin",
+    },
+    create: {
+      teamId: adminTeam.id,
+      userId,
+      role: "admin",
+    },
+  });
+
   await prisma.document.deleteMany({
     where: { id: "demo" },
   });
   await rm(documentRepoPath("demo"), { recursive: true, force: true });
 
-  console.log(`Seeded ${organization.name} and ${userId}`);
+  console.log(`Seeded ${organization.name}, ${adminTeam.name}, and ${userId}`);
 }
 
 main()

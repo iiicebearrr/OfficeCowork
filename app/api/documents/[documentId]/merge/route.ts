@@ -1,6 +1,10 @@
 import { NextResponse } from "next/server";
 import { getDevUserId } from "@/src/lib/auth/dev-session";
 import { readJsonObject } from "@/src/lib/http/json";
+import {
+  PermissionDeniedError,
+  requirePermission,
+} from "@/src/lib/permissions/service";
 import { requestReviewMerge } from "@/src/lib/review/branch-workflow";
 import { getMergeableReview, ReviewWorkflowError } from "@/src/lib/review/reviews";
 
@@ -38,6 +42,23 @@ export async function POST(
   }
 
   const userId = await getDevUserId();
+  try {
+    await requirePermission({
+      userId,
+      action: "merge",
+      target: {
+        documentId: documentId.trim(),
+        branchId: review.branchId,
+      },
+      allowDevFallbackWhenNoGrants: true,
+    });
+  } catch (error) {
+    if (error instanceof PermissionDeniedError) {
+      return NextResponse.json({ error: "permission_denied" }, { status: error.status });
+    }
+    throw error;
+  }
+
   const job = await requestReviewMerge({
     documentId: documentId.trim(),
     reviewId: review.id,

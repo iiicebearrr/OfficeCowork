@@ -2,6 +2,12 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const fakeDb = vi.hoisted(() => {
   const prisma = {
+    document: {
+      findFirst: vi.fn(),
+    },
+    branch: {
+      findFirst: vi.fn(),
+    },
     teamMembership: {
       findMany: vi.fn(),
     },
@@ -14,6 +20,8 @@ const fakeDb = vi.hoisted(() => {
   return {
     prisma,
     reset() {
+      prisma.document.findFirst.mockReset();
+      prisma.branch.findFirst.mockReset();
       prisma.teamMembership.findMany.mockReset();
       prisma.permissionGrant.findFirst.mockReset();
       prisma.permissionGrant.findMany.mockReset();
@@ -29,6 +37,8 @@ import { canDevUserEditAgentSection } from "@/src/lib/agent/permissions";
 
 beforeEach(() => {
   fakeDb.reset();
+  fakeDb.prisma.document.findFirst.mockResolvedValue(null);
+  fakeDb.prisma.branch.findFirst.mockResolvedValue(null);
   fakeDb.prisma.teamMembership.findMany.mockResolvedValue([]);
 });
 

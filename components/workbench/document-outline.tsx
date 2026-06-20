@@ -9,7 +9,7 @@ export function DocumentOutline({
   selectedSectionId,
 }: {
   copy: UiCopy["workbench"];
-  onSelectSection: (sectionId: string) => void;
+  onSelectSection: (sectionId: string, line?: number) => void;
   sections: WorkbenchShellSection[];
   selectedSectionId: string;
 }) {
@@ -38,20 +38,44 @@ export function DocumentOutline({
             />
           </label>
           <ol className="mt-4 space-y-1 text-sm">
-            {sections.map((section) => (
-              <li key={section.id}>
-                <button
-                  className={`w-full rounded-md px-3 py-2 text-left ${section.id === selectedSectionId ? "border-l-2 border-blue-600 bg-blue-50 text-blue-800" : "text-slate-600 hover:bg-slate-50"}`}
-                  onClick={() => onSelectSection(section.id)}
-                  style={{ paddingLeft: `${Math.max(section.level - 1, 0) * 12 + 12}px` }}
-                  type="button"
-                >
-                  <span className={section.level === 1 ? "font-semibold" : ""}>
-                    {section.title}
-                  </span>
-                </button>
-              </li>
-            ))}
+            {sections.map((section) => {
+              const nestedHeadings = (section.outlineItems ?? []).filter((item, index) => (
+                index !== 0 || item.title !== section.title
+              ));
+
+              return (
+                <li key={section.id}>
+                  <button
+                    className={`w-full rounded-md px-3 py-2 text-left ${section.id === selectedSectionId ? "border-l-2 border-blue-600 bg-blue-50 text-blue-800" : "text-slate-600 hover:bg-slate-50"}`}
+                    onClick={() => onSelectSection(section.id, section.outlineItems?.[0]?.line)}
+                    style={{ paddingLeft: `${Math.max(section.level - 1, 0) * 12 + 12}px` }}
+                    type="button"
+                  >
+                    <span className={section.level === 1 ? "font-semibold" : ""}>
+                      {section.title}
+                    </span>
+                  </button>
+                  {nestedHeadings.length > 0 ? (
+                    <ol className="mt-1 space-y-1">
+                      {nestedHeadings.map((item) => (
+                        <li key={`${section.id}-${item.id}`}>
+                          <button
+                            className={`w-full rounded-md px-3 py-1.5 text-left text-slate-600 hover:bg-slate-50 ${section.id === selectedSectionId ? "hover:text-blue-800" : ""}`}
+                            onClick={() => onSelectSection(section.id, item.line)}
+                            style={{ paddingLeft: `${Math.max(item.level - 1, 0) * 12 + 20}px` }}
+                            type="button"
+                          >
+                            <span className={item.level <= 2 ? "font-medium" : ""}>
+                              {item.title}
+                            </span>
+                          </button>
+                        </li>
+                      ))}
+                    </ol>
+                  ) : null}
+                </li>
+              );
+            })}
           </ol>
         </div>
       </section>

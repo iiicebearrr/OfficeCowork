@@ -1,12 +1,15 @@
-import { readFile } from "node:fs/promises";
-import { documentManifestSchema } from "@/src/lib/domain/schemas";
-import type { DocumentManifest, JobType } from "@/src/lib/domain/types";
-import { documentRepoPath, manifestPath, sectionPath } from "@/src/lib/content/paths";
+import type { JobType } from "@/src/lib/domain/types";
+import { documentRepoPath } from "@/src/lib/content/paths";
 import { resolveDocumentBranch } from "@/src/lib/documents/branches";
 import { DocumentRepo } from "@/src/lib/git/document-repo";
 import { splitOfficeOutlineIntoSections } from "@/src/lib/import/docx-importer";
+import {
+  applyAcceptedImportSections,
+  buildAndPersistImportComparison,
+} from "@/src/lib/import/import-sessions";
 import { readDocxOutline } from "@/src/lib/import/officecli";
 import { buildDocxPreview } from "@/src/lib/preview/docx-preview";
+import { loadPreviewSource } from "@/src/lib/preview/source";
 import { persistPreviewSnapshot } from "@/src/lib/preview/snapshots";
 import type { JobHandler, QueuedJob } from "@/src/lib/jobs/types";
 import { prisma } from "@/src/lib/prisma";
@@ -37,14 +40,23 @@ export async function handleDocxImportJob(job: QueuedJob) {
 
   const outline = await readDocxOutline(uploadPath);
   const sections = splitOfficeOutlineIntoSections(outline);
+  const importId = optionalString(payload.importId);
+  const comparison = importId
+    ? await buildAndPersistImportComparison({
+      importId,
+      sections,
+    })
+    : null;
 
   return {
     ok: true,
     type: "docx_import" as const,
     documentId,
+    ...(importId ? { importId } : {}),
     uploadPath,
     sectionCount: sections.length,
     sections,
+    comparison,
   };
 }
 
@@ -81,14 +93,41 @@ export async function handlePreviewBuildJob(job: QueuedJob) {
 
 export async function handleGitCheckpointJob(job: QueuedJob) {
   const payload = asRecord(job.payload);
+  const documentId = requiredString(payload.documentId);
+  const branchId = requiredString(payload.branchId);
+
+  if (!documentId || !branchId) {
+    throw new Error("git_checkpoint payload requires documentId and branchId");
+  }
+
+  const branch = await resolveDocumentBranch({
+    documentId,
+    branchIdOrName: branchId,
+  });
+
+  if (!branch) {
+    throw new Error(`Document branch ${branchId} not found`);
+  }
+
+  const repo = new DocumentRepo(documentRepoPath(documentId));
+  await repo.checkout(branch.name);
+  const checkpointCommit = await commitCheckpoint(
+    repo,
+    optionalString(payload.message) ?? `Checkpoint ${documentId} ${branch.name}`,
+  );
+  await prisma.branch.update({
+    where: { id: branch.id },
+    data: { headCommit: checkpointCommit },
+  });
 
   return {
     ok: true,
     type: "git_checkpoint" as const,
     handledBy: "dev-worker",
-    documentId: optionalString(payload.documentId),
-    branchId: optionalString(payload.branchId),
-    checkpoint: "stubbed",
+    documentId,
+    branchId: branch.id,
+    branchName: branch.name,
+    checkpointCommit,
   };
 }
 
@@ -163,16 +202,29 @@ export async function handleAgentSectionDiffJob(job: QueuedJob) {
 
 export async function handleDocxCompareJob(job: QueuedJob) {
   const payload = asRecord(job.payload);
+  const importId = requiredString(payload.importId);
   const acceptedSectionIds = Array.isArray(payload.acceptedSectionIds)
     ? payload.acceptedSectionIds.filter((value): value is string => typeof value === "string")
     : [];
+
+  if (!importId) {
+    throw new Error("docx_compare payload requires importId");
+  }
+
+  const result = await applyAcceptedImportSections({
+    importId,
+    acceptedSectionIds,
+  });
 
   return {
     ok: true,
     type: "docx_compare" as const,
     handledBy: "dev-worker",
-    importId: optionalString(payload.importId),
+    importId,
     acceptedSectionCount: acceptedSectionIds.length,
+    commit: result.commit,
+    documentId: result.documentId,
+    branchId: result.branchId,
   };
 }
 
@@ -186,109 +238,6 @@ const devWorkerHandlers = {
 } satisfies Record<JobType, JobHandler>;
 
 export const supportedDevWorkerJobTypes = Object.keys(devWorkerHandlers) as JobType[];
-
-async function loadPreviewSource(
-  documentId: string,
-  branchId: string,
-  payload: Record<string, unknown>,
-) {
-  try {
-    return await loadPreviewSourceFromWorkspace(documentId, branchId);
-  } catch {
-    return createPayloadPreviewSource(documentId, branchId, payload);
-  }
-}
-
-async function loadPreviewSourceFromWorkspace(documentId: string, branchId: string) {
-  const repoPath = documentRepoPath(documentId);
-  const repo = new DocumentRepo(repoPath);
-  const branch = await resolveDocumentBranch({
-    documentId,
-    branchIdOrName: branchId,
-  });
-  await repo.checkout(branch?.name ?? branchId);
-
-  const manifest = documentManifestSchema.parse(
-    JSON.parse(await readFile(manifestPath(repoPath), "utf8")),
-  );
-  const sectionMarkdown = await Promise.all(
-    manifest.sections.map(async (section) => ({
-      sectionId: section.id,
-      markdown: await readFile(sectionPath(repoPath, section.filename), "utf8"),
-    })),
-  );
-
-  return {
-    manifest,
-    sectionMarkdown,
-    source: "manifest" as const,
-  };
-}
-
-function createPayloadPreviewSource(
-  documentId: string,
-  branchId: string,
-  payload: Record<string, unknown>,
-) {
-  const title = optionalString(payload.title) ?? `Preview ${documentId}`;
-  const sectionMarkdown = payloadSectionMarkdown(payload, title, documentId, branchId);
-  const manifest: DocumentManifest = {
-    schemaVersion: 1,
-    documentId,
-    title,
-    sections: sectionMarkdown.map((section, index) => ({
-      id: section.sectionId,
-      title: index === 0 ? title : `Section ${index + 1}`,
-      level: 1,
-      filename: `${String(index + 1).padStart(4, "0")}-${section.sectionId}.md`,
-      titlePath: [index === 0 ? title : `Section ${index + 1}`],
-    })),
-    assets: [],
-  };
-
-  return {
-    manifest,
-    sectionMarkdown,
-    source: "payload" as const,
-  };
-}
-
-function payloadSectionMarkdown(
-  payload: Record<string, unknown>,
-  title: string,
-  documentId: string,
-  branchId: string,
-) {
-  if (Array.isArray(payload.sectionMarkdown)) {
-    const sections = payload.sectionMarkdown.flatMap((section, index) => {
-      if (typeof section !== "object" || section === null) {
-        return [];
-      }
-
-      const record = section as Record<string, unknown>;
-      const markdown = optionalString(record.markdown);
-
-      if (!markdown) {
-        return [];
-      }
-
-      return [{
-        sectionId: optionalString(record.sectionId) ?? `payload_${index + 1}`,
-        markdown,
-      }];
-    });
-
-    if (sections.length > 0) {
-      return sections;
-    }
-  }
-
-  return [{
-    sectionId: "payload_preview",
-    markdown: optionalString(payload.markdown)
-      ?? `# ${title}\n\nGenerated preview for ${documentId} on ${branchId}.`,
-  }];
-}
 
 function asRecord(value: unknown): Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value)
@@ -304,4 +253,22 @@ function requiredString(value: unknown) {
 
 function optionalString(value: unknown) {
   return typeof value === "string" ? value.trim() : null;
+}
+
+async function commitCheckpoint(repo: DocumentRepo, message: string) {
+  try {
+    const commit = await repo.commit(message);
+    return commit || repo.headCommit();
+  } catch (error) {
+    if (!isEmptyCommitError(error)) {
+      throw error;
+    }
+
+    return repo.headCommit();
+  }
+}
+
+function isEmptyCommitError(error: unknown) {
+  const message = error instanceof Error ? error.message : String(error);
+  return /nothing to commit|no changes added to commit|working tree clean/i.test(message);
 }

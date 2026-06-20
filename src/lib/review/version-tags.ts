@@ -1,3 +1,4 @@
+import { recordAuditEvent } from "@/src/lib/admin/audit-service";
 import { DocumentRepo } from "@/src/lib/git/document-repo";
 import { prisma } from "@/src/lib/prisma";
 
@@ -6,6 +7,44 @@ export class VersionTagError extends Error {
     super(message);
     this.name = "VersionTagError";
   }
+}
+
+export interface VersionTagListItem {
+  id: string;
+  tagName: string;
+  commitHash: string;
+  releaseNotes: string | null;
+  createdAt: string;
+  createdBy: string;
+}
+
+export async function listVersionTags(documentId: string): Promise<VersionTagListItem[]> {
+  const normalizedDocumentId = documentId.trim();
+  if (!normalizedDocumentId) {
+    throw new VersionTagError("documentId is required");
+  }
+
+  const tags = await prisma.versionTag.findMany({
+    where: { documentId: normalizedDocumentId },
+    orderBy: { createdAt: "desc" },
+    include: {
+      createdBy: {
+        select: {
+          name: true,
+          email: true,
+        },
+      },
+    },
+  });
+
+  return tags.map((tag) => ({
+    id: tag.id,
+    tagName: tag.tagName,
+    commitHash: tag.commitHash,
+    releaseNotes: tag.releaseNotes,
+    createdAt: tag.createdAt.toISOString(),
+    createdBy: tag.createdBy.name || tag.createdBy.email,
+  }));
 }
 
 export async function createVersionTag(input: {
@@ -34,6 +73,7 @@ export async function createVersionTag(input: {
     where: { id: documentId },
     select: {
       id: true,
+      organizationId: true,
       repoPath: true,
     },
   });
@@ -59,7 +99,7 @@ export async function createVersionTag(input: {
   const commitHash = await repo.headCommit();
   await repo.tag(tagName, input.releaseNotes?.trim() || `Release ${tagName}`);
 
-  return prisma.versionTag.create({
+  const tag = await prisma.versionTag.create({
     data: {
       documentId,
       tagName,
@@ -68,4 +108,20 @@ export async function createVersionTag(input: {
       releaseNotes: input.releaseNotes?.trim() || null,
     },
   });
+
+  await recordAuditEvent({
+    organizationId: document.organizationId,
+    documentId,
+    userId: createdByUserId,
+    action: "version_tag.created",
+    entityType: "version_tag",
+    entityId: tag.id,
+    metadata: {
+      tagName,
+      commitHash,
+      releaseNotes: tag.releaseNotes,
+    },
+  });
+
+  return tag;
 }

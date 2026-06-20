@@ -1,4 +1,5 @@
 import { Prisma } from "@prisma/client";
+import { recordAuditEvent } from "@/src/lib/admin/audit-service";
 import type { JobStatus, JobType } from "@/src/lib/domain/types";
 import { prisma } from "@/src/lib/prisma";
 
@@ -10,7 +11,7 @@ export interface EnqueueJobInput {
 }
 
 export async function enqueueJob({ type, payload, documentId, createdByUserId }: EnqueueJobInput) {
-  return prisma.job.create({
+  const job = await prisma.job.create({
     data: {
       documentId,
       type,
@@ -19,6 +20,20 @@ export async function enqueueJob({ type, payload, documentId, createdByUserId }:
       createdByUserId,
     },
   });
+
+  await recordAuditEvent({
+    documentId,
+    userId: createdByUserId,
+    action: "job.enqueued",
+    entityType: "job",
+    entityId: job.id,
+    metadata: {
+      type,
+      payload,
+    },
+  });
+
+  return job;
 }
 
 export async function completeJob(
@@ -81,6 +96,36 @@ export async function claimNextJob() {
       where: { id: nextJob.id },
     });
   }
+}
+
+export async function claimJobById(jobId: string) {
+  const normalizedJobId = jobId.trim();
+  if (!normalizedJobId) {
+    return null;
+  }
+
+  const claimed = await prisma.job.updateMany({
+    where: {
+      id: normalizedJobId,
+      status: { in: ["queued", "failed"] },
+    },
+    data: {
+      status: "running",
+      attempts: { increment: 1 },
+      startedAt: new Date(),
+      finishedAt: null,
+      error: null,
+      result: Prisma.JsonNull,
+    },
+  });
+
+  if (claimed.count === 0) {
+    return null;
+  }
+
+  return prisma.job.findUniqueOrThrow({
+    where: { id: normalizedJobId },
+  });
 }
 
 export interface JobListItem {

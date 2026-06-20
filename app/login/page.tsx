@@ -56,7 +56,7 @@ export default async function LoginPage({
           </p>
         </div>
         <div className="text-xs text-muted-foreground">
-          main branch baseline · reviewed merges · version tags
+          main version baseline · reviewed merges · version tags
         </div>
       </section>
       <section className="flex min-h-dvh items-center justify-center px-6 py-10">

@@ -1,6 +1,8 @@
 import { revalidatePath } from "next/cache";
 import { notFound } from "next/navigation";
 
+import { AppShell } from "@/components/app-shell";
+import { getDevUserId } from "@/src/lib/auth/dev-session";
 import type { PermissionAction, PermissionScope } from "@/src/lib/domain/types";
 import {
   createDocumentPermissionGrant,
@@ -32,15 +34,10 @@ export default async function DocumentPermissionsPage({
   }
 
   return (
-    <main className="min-h-screen bg-[#f4f6f8] p-8 text-slate-950">
-      <section className="mx-auto max-w-6xl">
-        <div className="border-b border-slate-200 pb-6">
-          <h1 className="text-2xl font-semibold">Document Permissions</h1>
-          <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-600">
-            Manage section-level grants for {data.document.title}.
-          </p>
-        </div>
-
+    <AppShell
+      description={`Manage document, version, and section-level grants for ${data.document.title}.`}
+      title="Document Permissions"
+    >
         <form action={createGrantAction} className="mt-6 border border-slate-200 bg-white p-5">
           <input name="documentId" type="hidden" value={data.document.id} />
           <h2 className="text-sm font-semibold">New Grant</h2>
@@ -68,7 +65,7 @@ export default async function DocumentPermissionsPage({
                 <option value="document">Whole document</option>
                 {data.document.branches.map((branch) => (
                   <option key={branch.id} value={`branch:${branch.id}`}>
-                    Branch · {branch.name}
+                    Version · {branch.name}
                   </option>
                 ))}
                 {data.document.sections.map((section) => (
@@ -131,8 +128,7 @@ export default async function DocumentPermissionsPage({
             </tbody>
           </table>
         </div>
-      </section>
-    </main>
+    </AppShell>
   );
 }
 
@@ -157,6 +153,7 @@ async function createGrantAction(formData: FormData) {
     scope,
     branchId: targetType === "branch" ? targetId : null,
     sectionId: targetType === "section" ? targetId : null,
+    actorUserId: await getDevUserId(),
   });
   revalidatePath(`/admin/documents/${encodeURIComponent(documentId)}/permissions`);
 }
@@ -165,7 +162,9 @@ async function revokeGrantAction(formData: FormData) {
   "use server";
 
   const documentId = requiredFormValue(formData, "documentId");
-  await revokePermissionGrant(requiredFormValue(formData, "grantId"));
+  await revokePermissionGrant(requiredFormValue(formData, "grantId"), {
+    actorUserId: await getDevUserId(),
+  });
   revalidatePath(`/admin/documents/${encodeURIComponent(documentId)}/permissions`);
 }
 
@@ -195,11 +194,15 @@ function SelectField({
       <span className="font-medium text-slate-700">{label}</span>
       <select className="rounded-md border border-slate-200 px-3 py-2 text-sm" name={name}>
         {options.map((option) => (
-          <option key={option} value={option}>{option}</option>
+          <option key={option} value={option}>{formatScopeLabel(option)}</option>
         ))}
       </select>
     </label>
   );
+}
+
+function formatScopeLabel(scope: string) {
+  return scope === "branch" ? "version" : scope;
 }
 
 function requiredFormValue(formData: FormData, key: string) {

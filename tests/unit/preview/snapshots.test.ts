@@ -80,6 +80,8 @@ describe("GET /api/snapshots/[documentId]/[branchId]/[revision]/preview.docx", (
 
     expect(response.status).toBe(200);
     expect(response.headers.get("Content-Type")).toBe(DOCX_CONTENT_TYPE);
+    expect(response.headers.get("Content-Disposition")).toBe('attachment; filename="doc_1.docx"');
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
     expect(Buffer.from(await response.arrayBuffer()).toString("utf8")).toBe("docx bytes");
   });
 

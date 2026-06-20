@@ -9,6 +9,7 @@ import {
 
 export type PermissionEvaluationReason =
   | "grant"
+  | "owner"
   | "no_matching_grant"
   | "no_grants_configured"
   | "dev_fallback_no_grants";
@@ -35,6 +36,12 @@ interface PermissionGrantRow {
 
 export interface PermissionGrantRepository {
   hasAnyPermissionGrants(): Promise<boolean>;
+  isDocumentOwner(input: { documentId: string; userId: string }): Promise<boolean>;
+  isBranchOwner(input: {
+    documentId: string;
+    branchId: string;
+    userId: string;
+  }): Promise<boolean>;
   findTeamIdsForUser(userId: string): Promise<string[]>;
   findGrantsForUserAndTeams(input: {
     userId: string;
@@ -49,6 +56,31 @@ export class PrismaPermissionGrantRepository implements PermissionGrantRepositor
     });
 
     return grant !== null;
+  }
+
+  async isDocumentOwner(input: { documentId: string; userId: string }) {
+    const document = await prisma.document.findFirst({
+      where: {
+        id: input.documentId,
+        createdByUserId: input.userId,
+      },
+      select: { id: true },
+    });
+
+    return document !== null;
+  }
+
+  async isBranchOwner(input: { documentId: string; branchId: string; userId: string }) {
+    const branch = await prisma.branch.findFirst({
+      where: {
+        id: input.branchId,
+        documentId: input.documentId,
+        ownerUserId: input.userId,
+      },
+      select: { id: true },
+    });
+
+    return branch !== null;
   }
 
   async findTeamIdsForUser(userId: string) {
@@ -89,6 +121,10 @@ export async function evaluatePermission(
   input: PermissionEvaluationInput,
   repository: PermissionGrantRepository = prismaPermissionGrantRepository,
 ): Promise<PermissionEvaluationResult> {
+  if (await isOwnerAllowed(input, repository)) {
+    return { allowed: true, reason: "owner" };
+  }
+
   const hasConfiguredGrants = await repository.hasAnyPermissionGrants();
 
   if (!hasConfiguredGrants) {
@@ -114,6 +150,28 @@ export async function evaluatePermission(
     allowed,
     reason: allowed ? "grant" : "no_matching_grant",
   };
+}
+
+async function isOwnerAllowed(
+  input: PermissionEvaluationInput,
+  repository: PermissionGrantRepository,
+) {
+  if (await repository.isDocumentOwner({
+    documentId: input.target.documentId,
+    userId: input.userId,
+  })) {
+    return true;
+  }
+
+  if (!input.target.branchId) {
+    return false;
+  }
+
+  return repository.isBranchOwner({
+    documentId: input.target.documentId,
+    branchId: input.target.branchId,
+    userId: input.userId,
+  });
 }
 
 export class PermissionDeniedError extends Error {

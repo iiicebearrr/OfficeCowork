@@ -49,6 +49,13 @@ const fakeDb = vi.hoisted(() => {
         return deleted;
       }),
     },
+    auditEvent: {
+      create: vi.fn(async ({ data }) => ({
+        id: `audit_${grants.length + 1}`,
+        ...data,
+        createdAt: new Date("2026-06-20T00:00:00.000Z"),
+      })),
+    },
   };
 
   return {
@@ -61,6 +68,7 @@ const fakeDb = vi.hoisted(() => {
       prisma.branch.findFirst.mockClear();
       prisma.permissionGrant.create.mockClear();
       prisma.permissionGrant.delete.mockClear();
+      prisma.auditEvent.create.mockClear();
     },
   };
 });
@@ -87,6 +95,7 @@ describe("permission admin service", () => {
       action: "edit",
       scope: "section",
       sectionId: "sec_1",
+      actorUserId: "admin_1",
     })).resolves.toMatchObject({
       id: "grant_1",
       organizationId: "org_1",
@@ -95,6 +104,16 @@ describe("permission admin service", () => {
       action: "edit",
       scope: "section",
       scopeId: "doc_1:sec_1",
+    });
+    expect(fakeDb.prisma.auditEvent.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        organizationId: "org_1",
+        documentId: "doc_1",
+        userId: "admin_1",
+        action: "permission.created",
+        entityType: "permission_grant",
+        entityId: "grant_1",
+      }),
     });
   });
 
@@ -109,9 +128,18 @@ describe("permission admin service", () => {
       scopeId: "doc_1:sec_1",
     });
 
-    await expect(revokePermissionGrant("grant_1")).resolves.toMatchObject({
+    await expect(revokePermissionGrant("grant_1", { actorUserId: "admin_1" })).resolves.toMatchObject({
       id: "grant_1",
     });
     expect(fakeDb.grants).toEqual([]);
+    expect(fakeDb.prisma.auditEvent.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        organizationId: "org_1",
+        userId: "admin_1",
+        action: "permission.revoked",
+        entityType: "permission_grant",
+        entityId: "grant_1",
+      }),
+    });
   });
 });

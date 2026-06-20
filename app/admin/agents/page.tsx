@@ -1,5 +1,6 @@
 import { revalidatePath } from "next/cache";
 
+import { AppShell } from "@/components/app-shell";
 import {
   createAgent,
   createAgentProvider,
@@ -17,16 +18,11 @@ export default async function AgentsAdminPage() {
   const { providers, agents } = await listAgentConfiguration(organizationId);
 
   return (
-    <main className="min-h-screen bg-[#f4f6f8] p-8 text-slate-950">
-      <section className="mx-auto max-w-6xl">
-        <div className="border-b border-slate-200 pb-6">
-          <h1 className="text-2xl font-semibold">Agent Providers</h1>
-          <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-600">
-            Configure real OpenAI-compatible providers and attach enabled agents to document editing workflows.
-          </p>
-          <p className="mt-3 text-xs text-slate-500">Admin context: {userId}</p>
-        </div>
-
+    <AppShell
+      description="Configure real OpenAI-compatible providers and attach enabled agents to document editing workflows."
+      meta={`Admin context: ${userId}`}
+      title="Agent Providers"
+    >
         <div className="mt-6 grid gap-6 lg:grid-cols-[1fr_1fr]">
           <form
             action={createProviderAction}
@@ -192,8 +188,7 @@ export default async function AgentsAdminPage() {
             </tbody>
           </table>
         </div>
-      </section>
-    </main>
+    </AppShell>
   );
 }
 
@@ -208,6 +203,7 @@ async function createProviderAction(formData: FormData) {
     model: requiredFormValue(formData, "model"),
     secretRef: requiredFormValue(formData, "secretRef"),
     enabled: formData.get("enabled") === "true",
+    actorUserId: await getDevUserId(),
   });
   revalidatePath("/admin/agents");
 }
@@ -222,6 +218,7 @@ async function createAgentAction(formData: FormData) {
     purpose: requiredFormValue(formData, "purpose"),
     systemPrompt: formValue(formData, "systemPrompt"),
     enabled: formData.get("enabled") === "true",
+    actorUserId: await getDevUserId(),
   });
   revalidatePath("/admin/agents");
 }

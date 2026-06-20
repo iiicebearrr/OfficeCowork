@@ -2,7 +2,7 @@ import path from "node:path";
 
 export function contentRoot() {
   return path.resolve(
-    process.env.CONTENT_ROOT ?? path.join(process.cwd(), "storage", "documents"),
+    process.env.CONTENT_ROOT ?? path.join(/*turbopackIgnore: true*/ process.cwd(), "storage", "documents"),
   );
 }
 

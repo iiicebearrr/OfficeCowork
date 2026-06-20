@@ -20,6 +20,7 @@ describe("OfficePreview", () => {
   it("loads the OnlyOffice preview config for the current branch revision", async () => {
     const fetchMock = vi.fn(async () => jsonResponse({
       documentServerUrl: "http://onlyoffice.local",
+      snapshotDownloadUrl: "http://app.local/api/snapshots/doc_1/branch_1/abc123/preview.docx?download=1",
       documentType: "word",
       document: {
         fileType: "docx",
@@ -53,5 +54,8 @@ describe("OfficePreview", () => {
     ));
     expect(await screen.findByText("OnlyOffice config loaded")).toBeInTheDocument();
     expect(screen.getByText("http://app.local/api/snapshots/doc_1/branch_1/abc123/preview.docx")).toBeInTheDocument();
+    const downloadLink = screen.getByRole("link", { name: "Download preview document" });
+    expect(downloadLink).toHaveAttribute("href", "http://app.local/api/snapshots/doc_1/branch_1/abc123/preview.docx?download=1");
+    expect(downloadLink).toHaveAttribute("download", "Contract.docx");
   });
 });

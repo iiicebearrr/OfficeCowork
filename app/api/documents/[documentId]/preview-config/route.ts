@@ -21,15 +21,24 @@ export async function GET(
     return NextResponse.json({ error: revision.error }, { status: 400 });
   }
 
-  const snapshotUrl = `${process.env.APP_PUBLIC_URL ?? "http://localhost:3000"}/api/snapshots/${encodeURIComponent(documentId.value)}/${encodeURIComponent(branchId.value)}/${encodeURIComponent(revision.value)}/preview.docx`;
+  const publicBaseUrl = publicAppBaseUrl(request);
+  const snapshotPath = `/api/snapshots/${encodeURIComponent(documentId.value)}/${encodeURIComponent(branchId.value)}/${encodeURIComponent(revision.value)}/preview.docx`;
+  const snapshotDownloadUrl = `${publicBaseUrl}${snapshotPath}`;
+  const snapshotDocumentUrl = `${onlyOfficeDocumentBaseUrl(publicBaseUrl)}${snapshotPath}`;
 
-  return NextResponse.json(createOnlyOfficeViewConfig({
-    documentId: documentId.value,
-    branchId: branchId.value,
-    revision: revision.value,
-    title: `${documentId.value}.docx`,
-    url: snapshotUrl,
-  }));
+  return NextResponse.json({
+    ...createOnlyOfficeViewConfig({
+      documentId: documentId.value,
+      branchId: branchId.value,
+      revision: revision.value,
+      title: `${documentId.value}.docx`,
+      url: snapshotDocumentUrl,
+    }),
+    snapshotDownloadUrl,
+    ...(process.env.ONLYOFFICE_PUBLIC_URL?.trim()
+      ? { documentServerUrl: process.env.ONLYOFFICE_PUBLIC_URL.trim() }
+      : {}),
+  });
 }
 
 function requireValue(value: string, name: string) {
@@ -40,4 +49,32 @@ function requireValue(value: string, name: string) {
   }
 
   return { ok: true as const, value: trimmed };
+}
+
+function publicAppBaseUrl(request: Request) {
+  const configured = process.env.APP_PUBLIC_URL?.trim();
+  if (configured) {
+    return configured.replace(/\/+$/, "");
+  }
+
+  const url = new URL(request.url);
+  return url.origin;
+}
+
+function onlyOfficeDocumentBaseUrl(publicBaseUrl: string) {
+  const configured = process.env.ONLYOFFICE_DOCUMENT_URL_BASE?.trim();
+  if (configured) {
+    return configured.replace(/\/+$/, "");
+  }
+
+  if (!process.env.ONLYOFFICE_PUBLIC_URL?.trim()) {
+    return publicBaseUrl;
+  }
+
+  const url = new URL(publicBaseUrl);
+  if (url.hostname === "localhost" || url.hostname === "127.0.0.1") {
+    url.hostname = "host.docker.internal";
+  }
+
+  return url.origin;
 }

@@ -21,7 +21,7 @@ export default async function Home({
 
   return (
     <AppShell
-      description="Work from version-controlled Markdown sections, preview DOCX snapshots, and merge reviewed branches back to main."
+      hidePageHeader
       locale={copy.locale}
       title="Documents"
       user={user}
