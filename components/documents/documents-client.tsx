@@ -29,9 +29,12 @@ interface CreateFolderResponse {
 }
 
 type FolderSelection = "all" | "unfiled" | string;
+type FolderOverride = { folderId: string | null; folderName: string | null };
 
 export function DocumentsClient({ directory }: { directory: DocumentDirectory }) {
   const router = useRouter();
+  const [createdFolders, setCreatedFolders] = useState<DocumentDirectory["folders"]>([]);
+  const [folderOverrides, setFolderOverrides] = useState<Record<string, FolderOverride>>({});
   const [selectedFolderId, setSelectedFolderId] = useState<FolderSelection>("all");
   const [title, setTitle] = useState("");
   const [markdown, setMarkdown] = useState("# New Document\n\nStart writing here.\n");
@@ -40,7 +43,42 @@ export function DocumentsClient({ directory }: { directory: DocumentDirectory })
   const [isCreatingDocument, setIsCreatingDocument] = useState(false);
   const [isCreatingFolder, setIsCreatingFolder] = useState(false);
 
-  const visibleDocuments = useMemo(() => directory.documents.filter((document) => {
+  const directoryState = useMemo(() => {
+    const foldersById = new Map(directory.folders.map((folder) => [folder.id, folder]));
+    for (const folder of createdFolders) {
+      foldersById.set(folder.id, folder);
+    }
+
+    const documents = directory.documents.map((document) => {
+      const override = folderOverrides[document.id];
+      return override
+        ? {
+          ...document,
+          folderId: override.folderId,
+          folderName: override.folderName,
+        }
+        : document;
+    });
+
+    const documentCounts = new Map<string, number>();
+    for (const document of documents) {
+      if (document.folderId) {
+        documentCounts.set(document.folderId, (documentCounts.get(document.folderId) ?? 0) + 1);
+      }
+    }
+
+    return {
+      folders: Array.from(foldersById.values())
+        .map((folder) => ({
+          ...folder,
+          documentCount: documentCounts.get(folder.id) ?? 0,
+        }))
+        .sort((first, second) => first.name.localeCompare(second.name)),
+      documents,
+    };
+  }, [createdFolders, directory, folderOverrides]);
+
+  const visibleDocuments = useMemo(() => directoryState.documents.filter((document) => {
     if (selectedFolderId === "all") {
       return true;
     }
@@ -50,9 +88,9 @@ export function DocumentsClient({ directory }: { directory: DocumentDirectory })
     }
 
     return document.folderId === selectedFolderId;
-  }), [directory.documents, selectedFolderId]);
+  }), [directoryState.documents, selectedFolderId]);
 
-  const currentFolder = directory.folders.find((folder) => folder.id === selectedFolderId) ?? null;
+  const currentFolder = directoryState.folders.find((folder) => folder.id === selectedFolderId) ?? null;
   const createFolderParentId = selectedFolderId === "all" || selectedFolderId === "unfiled"
     ? null
     : selectedFolderId;
@@ -78,6 +116,23 @@ export function DocumentsClient({ directory }: { directory: DocumentDirectory })
       }
 
       setFolderName("");
+      const createdFolder = payload.folder;
+      if (createdFolder) {
+        const now = new Date().toISOString();
+        setCreatedFolders((current) => [
+          ...current.filter((folder) => folder.id !== createdFolder.id),
+          {
+            id: createdFolder.id,
+            name: createdFolder.name,
+            parentId: createdFolder.parentId,
+            documentCount: 0,
+            childCount: 0,
+            createdAt: now,
+            updatedAt: now,
+          },
+        ]);
+        setSelectedFolderId(createdFolder.id);
+      }
       router.refresh();
     } catch (caughtError) {
       setError(caughtError instanceof Error ? caughtError.message : "Folder create failed");
@@ -134,6 +189,15 @@ export function DocumentsClient({ directory }: { directory: DocumentDirectory })
         throw new Error(payload.error || `Move failed (${response.status})`);
       }
 
+      const targetFolderId = folderId || null;
+      const targetFolderName = directoryState.folders.find((folder) => folder.id === targetFolderId)?.name ?? null;
+      setFolderOverrides((current) => ({
+        ...current,
+        [documentId]: {
+          folderId: targetFolderId,
+          folderName: targetFolderName,
+        },
+      }));
       router.refresh();
     } catch (caughtError) {
       setError(caughtError instanceof Error ? caughtError.message : "Move failed");
@@ -150,19 +214,19 @@ export function DocumentsClient({ directory }: { directory: DocumentDirectory })
         <div className="mt-3 space-y-1">
           <DirectoryButton
             active={selectedFolderId === "all"}
-            count={directory.documents.length}
+            count={directoryState.documents.length}
             icon={<Inbox size={15} />}
             label="All documents"
             onClick={() => setSelectedFolderId("all")}
           />
           <DirectoryButton
             active={selectedFolderId === "unfiled"}
-            count={directory.documents.filter((document) => document.folderId === null).length}
+            count={directoryState.documents.filter((document) => document.folderId === null).length}
             icon={<Folder size={15} />}
             label="Unfiled"
             onClick={() => setSelectedFolderId("unfiled")}
           />
-          {directory.folders.map((folder) => (
+          {directoryState.folders.map((folder) => (
             <DirectoryButton
               active={selectedFolderId === folder.id}
               count={folder.documentCount}
@@ -232,7 +296,7 @@ export function DocumentsClient({ directory }: { directory: DocumentDirectory })
                     value={document.folderId ?? ""}
                   >
                     <option value="">Unfiled</option>
-                    {directory.folders.map((folder) => (
+                    {directoryState.folders.map((folder) => (
                       <option key={folder.id} value={folder.id}>
                         {folder.name}
                       </option>

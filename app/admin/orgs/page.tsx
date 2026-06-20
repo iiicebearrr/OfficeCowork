@@ -293,10 +293,10 @@ function DataTable({
                 {emptyText}
               </td>
             </tr>
-          ) : rows.map((row) => (
-            <tr key={row.join("|")}>
-              {row.map((cell) => (
-                <td className="px-4 py-4 text-slate-600" key={cell}>
+          ) : rows.map((row, rowIndex) => (
+            <tr key={`${title}-${rowIndex}-${row[0]}`}>
+              {row.map((cell, cellIndex) => (
+                <td className="px-4 py-4 text-slate-600" key={`${columns[cellIndex]}-${cellIndex}`}>
                   {cell}
                 </td>
               ))}

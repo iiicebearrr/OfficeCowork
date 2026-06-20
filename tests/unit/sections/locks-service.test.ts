@@ -195,6 +195,42 @@ describe("acquireSectionLock", () => {
       userId: "u2",
       now,
     })).rejects.toBeInstanceOf(SectionLockConflictError);
+
+    expect(fakeDb.prisma.$transaction).toHaveBeenCalledTimes(2);
+  });
+
+  it("renews in a fresh transaction when the same user wins a concurrent create", async () => {
+    fakeDb.prisma.sectionLock.findFirst
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce(lockRecord({
+        userId: "u1",
+        expiresAt: activeExpiry,
+      }));
+    fakeDb.prisma.sectionLock.create.mockRejectedValue({
+      code: "P2002",
+      meta: { target: ["activeKey"] },
+    });
+    fakeDb.prisma.sectionLock.update.mockImplementation(async ({ data }) => lockRecord({
+      expiresAt: data.expiresAt,
+      lastHeartbeatAt: data.lastHeartbeatAt,
+    }));
+
+    await expect(acquireSectionLock({
+      documentId: "doc_1",
+      branchId: "branch_1",
+      sectionId: "sec_1",
+      userId: "u1",
+      now,
+    })).resolves.toMatchObject({
+      lock: {
+        id: "lock_1",
+        userId: "u1",
+        expiresAt: "2026-06-20T12:00:45.000Z",
+      },
+      outcome: "renewed",
+    });
+
+    expect(fakeDb.prisma.$transaction).toHaveBeenCalledTimes(2);
   });
 
   it("replaces an expired lock with the requesting user", async () => {

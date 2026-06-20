@@ -104,9 +104,17 @@ export class SectionLockConflictError extends Error {
 export async function acquireSectionLock(
   input: AcquireSectionLockInput,
 ): Promise<AcquireSectionLockResult> {
-  return prisma.$transaction(async (tx) => (
-    acquireSectionLockInTransaction(tx, input)
-  ));
+  try {
+    return await prisma.$transaction(async (tx) => (
+      acquireSectionLockInTransaction(tx, input)
+    ));
+  } catch (error) {
+    if (!isActiveKeyUniqueConstraintError(error)) {
+      throw error;
+    }
+
+    return resolveConcurrentCreate(input, error);
+  }
 }
 
 async function acquireSectionLockInTransaction(
@@ -217,54 +225,87 @@ async function createActiveLock(
     outcome: CreateActiveLockOutcome;
   },
 ): Promise<AcquireSectionLockResult> {
-  try {
-    const lock = await tx.sectionLock.create({
-      data: {
-        documentId: input.documentId,
-        branchId: input.branchId,
-        sectionId: input.sectionId,
-        userId: input.userId,
-        status: "active",
-        activeKey: options.activeKey,
-        expiresAt: options.expiresAt,
-        lastHeartbeatAt: options.now,
-      },
-    });
+  const lock = await tx.sectionLock.create({
+    data: {
+      documentId: input.documentId,
+      branchId: input.branchId,
+      sectionId: input.sectionId,
+      userId: input.userId,
+      status: "active",
+      activeKey: options.activeKey,
+      expiresAt: options.expiresAt,
+      lastHeartbeatAt: options.now,
+    },
+  });
 
-    return {
-      lock: toSectionLockResponse(lock),
-      outcome: options.outcome,
-    };
-  } catch (error) {
-    if (!isActiveKeyUniqueConstraintError(error)) {
-      throw error;
-    }
+  return {
+    lock: toSectionLockResponse(lock),
+    outcome: options.outcome,
+  };
+}
 
-    const existing = await findActiveLock(tx, input, options.activeKey);
+async function resolveConcurrentCreate(
+  input: AcquireSectionLockInput,
+  cause: unknown,
+): Promise<AcquireSectionLockResult> {
+  return prisma.$transaction(async (tx) => {
+    const now = input.now ?? new Date();
+    const expiresAt = new Date(nextLockExpiry(now, input.ttlMs));
+    const activeKey = getActiveLockKey(input);
+    const existing = await findActiveLock(tx, input, activeKey);
     if (!existing) {
-      throw error;
+      throw cause;
     }
 
-    if (existing.userId !== input.userId) {
+    if (!canAcquireLock({
+      existing: {
+        userId: existing.userId,
+        expiresAt: existing.expiresAt.toISOString(),
+        status: toSectionLockStatus(existing.status),
+      },
+      requesterUserId: input.userId,
+      now: now.toISOString(),
+    })) {
       throw new SectionLockConflictError(toSectionLockResponse(existing));
     }
 
-    const lock = await tx.sectionLock.update({
-      where: { id: existing.id },
-      data: {
-        userId: input.userId,
+    if (existing.userId === input.userId) {
+      const lock = await tx.sectionLock.update({
+        where: { id: existing.id },
+        data: {
+          userId: input.userId,
+          status: "active",
+          activeKey,
+          expiresAt,
+          lastHeartbeatAt: now,
+        },
+      });
+
+      return {
+        lock: toSectionLockResponse(lock),
+        outcome: "renewed",
+      };
+    }
+
+    await tx.sectionLock.updateMany({
+      where: {
+        id: existing.id,
         status: "active",
-        activeKey: options.activeKey,
-        expiresAt: options.expiresAt,
-        lastHeartbeatAt: options.now,
+        expiresAt: { lte: now },
+      },
+      data: {
+        status: "expired",
+        activeKey: null,
       },
     });
 
-    return {
-      lock: toSectionLockResponse(lock),
-      outcome: "renewed",
-    };
-  }
+    return createActiveLock(tx, input, {
+      activeKey,
+      expiresAt,
+      now,
+      outcome: "replaced_expired",
+    });
+  });
 }
 
 function isActiveKeyUniqueConstraintError(error: unknown) {
