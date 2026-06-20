@@ -1,6 +1,9 @@
 import { NextResponse } from "next/server";
 import { getDevUserId } from "@/src/lib/auth/dev-session";
-import { nextLockExpiry } from "@/src/lib/sections/locks";
+import {
+  acquireSectionLock,
+  SectionLockConflictError,
+} from "@/src/lib/sections/locks";
 
 interface LockRequestBody {
   documentId: string;
@@ -21,16 +24,26 @@ export async function POST(request: Request) {
 
   const userId = await getDevUserId();
 
-  return NextResponse.json({
-    lock: {
+  try {
+    const result = await acquireSectionLock({
       documentId: body.documentId,
       branchId: body.branchId,
       sectionId: body.sectionId,
       userId,
-      status: "active",
-      expiresAt: nextLockExpiry(),
-    },
-  });
+    });
+
+    return NextResponse.json({ lock: result.lock });
+  } catch (error) {
+    if (error instanceof SectionLockConflictError) {
+      return NextResponse.json({
+        error: "section_lock_conflict",
+        message: error.message,
+        lock: error.lock,
+      }, { status: error.status });
+    }
+
+    throw error;
+  }
 }
 
 async function readJson(request: Request) {

@@ -1,4 +1,7 @@
-import { canPerformAction } from "@/src/lib/permissions/permissions";
+import {
+  PermissionDeniedError,
+  requirePermission,
+} from "@/src/lib/permissions/service";
 
 export interface AgentSectionPermissionInput {
   userId: string;
@@ -11,21 +14,26 @@ export type AgentSectionPermissionChecker = (
   input: AgentSectionPermissionInput,
 ) => boolean | Promise<boolean>;
 
-export const canDevUserEditAgentSection: AgentSectionPermissionChecker = ({
+export const canDevUserEditAgentSection: AgentSectionPermissionChecker = async ({
   userId,
   documentId,
   sectionId,
   branchId,
-}) => canPerformAction({
-  userId,
-  teamIds: [],
-  action: "edit",
-  target: { documentId, branchId, sectionId },
-  grants: [{
-    principalType: "user",
-    principalId: userId,
-    action: "admin",
-    scope: "document",
-    scopeId: documentId,
-  }],
-});
+}) => {
+  try {
+    await requirePermission({
+      userId,
+      action: "edit",
+      target: { documentId, branchId, sectionId },
+      allowDevFallbackWhenNoGrants: true,
+    });
+
+    return true;
+  } catch (error) {
+    if (error instanceof PermissionDeniedError) {
+      return false;
+    }
+
+    throw error;
+  }
+};
