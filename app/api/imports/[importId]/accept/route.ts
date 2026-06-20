@@ -8,7 +8,15 @@ export async function POST(
 ) {
   const userId = await getDevUserId();
   const { importId } = await context.params;
-  const body = await request.json();
+  const body = await parseJsonObject(request);
+
+  if (!body) {
+    return NextResponse.json(
+      { error: "Request body must be a JSON object" },
+      { status: 400 },
+    );
+  }
+
   const acceptedSectionIds = parseAcceptedSectionIds(body.acceptedSectionIds);
 
   if (!acceptedSectionIds) {
@@ -28,6 +36,22 @@ export async function POST(
   });
 
   return NextResponse.json({ jobId: job.id });
+}
+
+async function parseJsonObject(request: Request): Promise<Record<string, unknown> | null> {
+  let body: unknown;
+
+  try {
+    body = await request.json();
+  } catch {
+    return null;
+  }
+
+  if (typeof body !== "object" || body === null || Array.isArray(body)) {
+    return null;
+  }
+
+  return body as Record<string, unknown>;
 }
 
 function parseAcceptedSectionIds(value: unknown) {

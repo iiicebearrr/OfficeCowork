@@ -17,35 +17,60 @@ export function matchImportedSections(input: {
   current: ComparableSection[];
   imported: ComparableSection[];
 }): ImportedSectionMatch[] {
-  return input.imported.map((importedSection) => {
-    const byId = input.current.find((section) => section.id === importedSection.id);
+  const matches: Array<ImportedSectionMatch | null> = Array(input.imported.length).fill(null);
+  const consumedCurrentIndexes = new Set<number>();
+  const consumedImportedIndexes = new Set<number>();
 
-    if (byId) {
-      return {
-        currentSectionId: byId.id,
+  input.imported.forEach((importedSection, importedIndex) => {
+    const currentIndex = input.current.findIndex(
+      (section, index) => !consumedCurrentIndexes.has(index) && section.id === importedSection.id,
+    );
+
+    if (currentIndex >= 0) {
+      const currentSection = input.current[currentIndex];
+
+      matches[importedIndex] = {
+        currentSectionId: currentSection.id,
         importedSectionId: importedSection.id,
         reason: "id",
       };
+      consumedCurrentIndexes.add(currentIndex);
+      consumedImportedIndexes.add(importedIndex);
+    }
+  });
+
+  input.imported.forEach((importedSection, importedIndex) => {
+    if (consumedImportedIndexes.has(importedIndex)) {
+      return;
     }
 
-    const byTitlePath = input.current.find(
-      (section) => titlePathsEqual(section.titlePath, importedSection.titlePath),
+    const currentIndex = input.current.findIndex(
+      (section, index) => (
+        !consumedCurrentIndexes.has(index)
+        && titlePathsEqual(section.titlePath, importedSection.titlePath)
+      ),
     );
 
-    if (byTitlePath) {
-      return {
-        currentSectionId: byTitlePath.id,
+    if (currentIndex >= 0) {
+      const currentSection = input.current[currentIndex];
+
+      matches[importedIndex] = {
+        currentSectionId: currentSection.id,
         importedSectionId: importedSection.id,
         reason: "title_path",
       };
+      consumedCurrentIndexes.add(currentIndex);
+      consumedImportedIndexes.add(importedIndex);
     }
+  });
 
-    return {
+  return input.imported.map((importedSection, importedIndex) => (
+    matches[importedIndex] ?? {
       currentSectionId: null,
       importedSectionId: importedSection.id,
       reason: "unmatched",
-    };
-  });
+    }
+  ));
 }
 
 function titlePathsEqual(left: string[], right: string[]) {

@@ -19,6 +19,13 @@ function acceptRequest(body: unknown) {
   });
 }
 
+function rawAcceptRequest(body: string) {
+  return new Request("http://localhost/api/imports/import_1/accept", {
+    method: "POST",
+    body,
+  });
+}
+
 const context = {
   params: Promise.resolve({ importId: "import_1" }),
 };
@@ -26,6 +33,26 @@ const context = {
 describe("POST /api/imports/[importId]/accept", () => {
   beforeEach(() => {
     mockedEnqueueJob.mockClear();
+  });
+
+  it("returns 400 for malformed JSON", async () => {
+    const response = await POST(rawAcceptRequest("{"), context);
+
+    expect(response.status).toBe(400);
+    await expect(response.json()).resolves.toEqual({
+      error: "Request body must be a JSON object",
+    });
+    expect(mockedEnqueueJob).not.toHaveBeenCalled();
+  });
+
+  it("returns 400 for JSON null", async () => {
+    const response = await POST(acceptRequest(null), context);
+
+    expect(response.status).toBe(400);
+    await expect(response.json()).resolves.toEqual({
+      error: "Request body must be a JSON object",
+    });
+    expect(mockedEnqueueJob).not.toHaveBeenCalled();
   });
 
   it.each([
