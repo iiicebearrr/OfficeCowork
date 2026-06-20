@@ -48,6 +48,28 @@ beforeEach(() => {
 });
 
 describe("POST /api/locks", () => {
+  it("returns 503 when the database client cannot initialize", async () => {
+    fakeDb.prisma.$transaction.mockRejectedValue(Object.assign(
+      new Error("Environment variable not found: DATABASE_URL"),
+      { name: "PrismaClientInitializationError" },
+    ));
+
+    const response = await POST(new Request("http://localhost/api/locks", {
+      method: "POST",
+      body: JSON.stringify({
+        documentId: "doc_1",
+        branchId: "branch_1",
+        sectionId: "sec_1",
+      }),
+    }));
+
+    expect(response.status).toBe(503);
+    await expect(response.json()).resolves.toEqual({
+      error: "database_unavailable",
+      message: "Database is not configured. Set DATABASE_URL before acquiring section locks.",
+    });
+  });
+
   it("returns 409 when another user holds an active section lock", async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-06-20T12:00:00.000Z"));

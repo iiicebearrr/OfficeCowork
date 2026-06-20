@@ -42,6 +42,13 @@ export async function POST(request: Request) {
       }, { status: error.status });
     }
 
+    if (isDatabaseInitializationError(error)) {
+      return NextResponse.json({
+        error: "database_unavailable",
+        message: "Database is not configured. Set DATABASE_URL before acquiring section locks.",
+      }, { status: 503 });
+    }
+
     throw error;
   }
 }
@@ -78,4 +85,20 @@ function parseLockRequestBody(body: unknown): LockRequestBody | null {
 
 function isNonEmptyString(value: unknown): value is string {
   return typeof value === "string" && value.trim().length > 0;
+}
+
+function isDatabaseInitializationError(error: unknown) {
+  if (!error || typeof error !== "object") {
+    return false;
+  }
+
+  const name = "name" in error ? String(error.name) : "";
+  const message = error instanceof Error
+    ? error.message
+    : "message" in error
+      ? String(error.message)
+      : "";
+
+  return name === "PrismaClientInitializationError"
+    || message.includes("Environment variable not found: DATABASE_URL");
 }
