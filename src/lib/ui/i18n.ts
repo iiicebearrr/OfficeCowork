@@ -81,6 +81,21 @@ const dictionaries = {
       userNotFound: "没有找到匹配的用户。",
       sessionExpired: "会话已过期，请重新登录。",
     },
+    tasks: {
+      emptyTitle: "暂无任务",
+      emptyBody: "创建文档、保存检查点、请求审阅或上传 DOCX 后会产生任务。",
+      columns: {
+        job: "任务",
+        status: "状态",
+        document: "文档",
+        attempts: "尝试",
+        payload: "载荷",
+        updated: "更新",
+        action: "操作",
+      },
+      run: "运行",
+      retry: "重试",
+    },
     documents: {
       directory: "目录",
       fileTree: "文件树",
@@ -278,6 +293,21 @@ const dictionaries = {
       missingIdentifier: "Enter an email or user id.",
       userNotFound: "No matching user was found.",
       sessionExpired: "Your session expired. Sign in again.",
+    },
+    tasks: {
+      emptyTitle: "No jobs queued",
+      emptyBody: "Create a document, save a checkpoint, request review, or upload a DOCX to enqueue work.",
+      columns: {
+        job: "Job",
+        status: "Status",
+        document: "Document",
+        attempts: "Attempts",
+        payload: "Payload",
+        updated: "Updated",
+        action: "Action",
+      },
+      run: "Run",
+      retry: "Retry",
     },
     documents: {
       directory: "Directory",
