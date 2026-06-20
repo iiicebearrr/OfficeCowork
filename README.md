@@ -12,10 +12,15 @@ docker compose up -d postgres
 pnpm install
 pnpm db:generate
 pnpm db:push
+pnpm db:seed
 pnpm dev
 ```
 
 Open `http://localhost:3000/documents/demo/workbench`.
+
+The local database is intentionally exposed on `127.0.0.1:15432` so test and
+demo runs use the project-owned PostgreSQL container instead of any host
+PostgreSQL process on port 5432.
 
 ## Verification
 
