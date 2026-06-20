@@ -1,6 +1,11 @@
-import Link from "next/link";
+import { DocumentsClient } from "@/components/documents/documents-client";
+import { listDocuments } from "@/src/lib/documents/service";
 
-export default function DocumentsPage() {
+export const dynamic = "force-dynamic";
+
+export default async function DocumentsPage() {
+  const documents = await listDocuments();
+
   return (
     <main className="min-h-screen bg-[#f4f6f8] p-8 text-slate-950">
       <section className="mx-auto max-w-5xl">
@@ -11,19 +16,8 @@ export default function DocumentsPage() {
             snapshots, and merge reviewed branches back to main.
           </p>
         </div>
-        <div className="mt-6 divide-y divide-slate-200 border-y border-slate-200 bg-white">
-          <Link
-            className="grid gap-2 px-4 py-4 hover:bg-slate-50 sm:grid-cols-[1fr_auto]"
-            href="/documents/demo/workbench"
-          >
-            <div>
-              <h2 className="text-sm font-semibold">Policy Contract</h2>
-              <p className="mt-1 text-sm text-slate-500">Branch draft, 18 sections, preview v13</p>
-            </div>
-            <span className="self-center rounded-md bg-blue-600 px-3 py-2 text-sm font-medium text-white">
-              Open workbench
-            </span>
-          </Link>
+        <div className="mt-6">
+          <DocumentsClient documents={documents} />
         </div>
       </section>
     </main>

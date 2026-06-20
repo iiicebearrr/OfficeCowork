@@ -1,6 +1,14 @@
 import { FileText, Maximize2, Minus, MoreVertical, Plus, ZoomIn } from "lucide-react";
 
-export function OfficePreview({ documentId }: { documentId: string }) {
+export function OfficePreview({
+  documentId,
+  markdown,
+  title,
+}: {
+  documentId: string;
+  markdown: string;
+  title: string;
+}) {
   return (
     <section className="grid min-h-0 min-w-0 grid-rows-[48px_48px_minmax(0,1fr)_32px] bg-[#f1f3f6]">
       <div className="flex items-center justify-between border-b border-[#dde3ea] bg-white px-4">
@@ -28,32 +36,29 @@ export function OfficePreview({ documentId }: { documentId: string }) {
       </div>
       <div className="min-h-0 overflow-auto p-5">
         <article className="mx-auto min-h-[560px] max-w-[560px] bg-white px-12 py-10 shadow-[0_1px_8px_rgba(15,23,42,0.16)]">
-          <h3 className="text-xl font-semibold text-blue-800">2. Agreement</h3>
-          <h4 className="mt-5 text-base font-semibold text-blue-700">2.1 Term</h4>
-          <p className="mt-2 text-sm leading-6 text-slate-800">
-            This Agreement shall commence on the Effective Date and shall continue
-            for an initial term of twelve months, unless earlier terminated in
-            accordance with Section 2.3.
-          </p>
-          <p className="mt-4 text-sm leading-6 text-slate-800">
-            The term may be extended for successive renewal periods upon mutual
-            written agreement of the parties.
-          </p>
-          <div className="mt-5 border border-blue-200 bg-blue-50 px-4 py-3 text-sm leading-5 text-slate-700">
-            Renewal is not automatic and is subject to mutual agreement and
-            applicable pricing.
+          <h3 className="text-xl font-semibold text-blue-800">{title}</h3>
+          <div className="mt-5 space-y-3">
+            {markdownPreviewLines(markdown).map((line, index) => (
+              <p className="whitespace-pre-wrap text-sm leading-6 text-slate-800" key={`${line}-${index}`}>
+                {line}
+              </p>
+            ))}
           </div>
-          <h4 className="mt-6 text-base font-semibold text-blue-700">2.2 Renewal</h4>
-          <p className="mt-2 text-sm leading-6 text-slate-800">
-            Either party may request renewal no later than thirty days prior to
-            the end of the then-current term.
-          </p>
         </article>
       </div>
       <footer className="flex items-center justify-between border-t border-[#dde3ea] bg-white px-4 text-xs text-slate-500">
-        <span>Page 3 of 18</span>
+        <span>Generated from Markdown</span>
         <span>English (United States)</span>
       </footer>
     </section>
   );
+}
+
+function markdownPreviewLines(markdown: string) {
+  const lines = markdown
+    .split("\n")
+    .map((line) => line.replace(/^#{1,6}\s+/, "").trim())
+    .filter(Boolean);
+
+  return lines.length > 0 ? lines : ["No content in this section yet."];
 }

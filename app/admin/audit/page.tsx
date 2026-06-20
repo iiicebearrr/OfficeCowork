@@ -10,9 +10,7 @@ export default function AuditLogPage() {
         </div>
         <div className="mt-6 divide-y divide-slate-200 border-y border-slate-200 bg-white">
           {[
-            ["08:12", "docx_import queued", "Policy Contract"],
-            ["08:14", "section autosaved", "2.1 Term"],
-            ["08:16", "review opened", "draft branch"],
+            ["--", "No audit events loaded", "Create or edit a document to populate this view"],
           ].map(([time, action, target]) => (
             <div className="grid gap-2 px-4 py-4 text-sm sm:grid-cols-[96px_1fr_1fr]" key={`${time}-${action}`}>
               <span className="text-slate-500">{time}</span>

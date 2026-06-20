@@ -219,7 +219,7 @@ describe("document review routes", () => {
       createdByUserId: "dev-user-reviewer",
       payload: {
         documentId: "doc_1",
-        branchId: "draft",
+        branchId: "branch_repo_1",
         reason: "autosave",
         sectionId: "sec_1",
       },
@@ -232,6 +232,32 @@ describe("document review routes", () => {
     await expect(git.raw(["show", `${json.checkpointCommit}:sections/0001-intro.md`])).resolves.toBe(
       "# Updated",
     );
+  });
+
+  it("autosaves with a persisted branch id by checking out the branch name", async () => {
+    const { repoPath } = await createDocumentWorkspace();
+    mockedEnqueueJob.mockResolvedValueOnce({ id: "job_preview_1" } as Awaited<ReturnType<typeof enqueueJob>>);
+
+    const response = await autosave(request({
+      branchId: "branch_repo_1",
+      sectionId: "sec_1",
+      markdown: "# Updated through branch id",
+    }), documentParams());
+
+    expect(response.status).toBe(200);
+    await expect(readFile(path.join(repoPath, "sections", "0001-intro.md"), "utf8")).resolves.toBe(
+      "# Updated through branch id",
+    );
+    expect(mockedEnqueueJob).toHaveBeenCalledWith({
+      type: "preview_build",
+      createdByUserId: "dev-user-reviewer",
+      payload: {
+        documentId: "doc_1",
+        branchId: "branch_repo_1",
+        reason: "autosave",
+        sectionId: "sec_1",
+      },
+    });
   });
 
   it("rejects autosave when no branch id is supplied", async () => {
@@ -317,7 +343,7 @@ describe("document review routes", () => {
       createdByUserId: "dev-user-reviewer",
       payload: {
         documentId: "doc_1",
-        branchId: "draft",
+        branchId: "branch_repo_1",
         reason: "autosave",
         sectionId: "sec_draft",
       },

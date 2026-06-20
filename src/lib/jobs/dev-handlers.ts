@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import { documentManifestSchema } from "@/src/lib/domain/schemas";
 import type { DocumentManifest, JobType } from "@/src/lib/domain/types";
 import { documentRepoPath, manifestPath, sectionPath } from "@/src/lib/content/paths";
+import { resolveDocumentBranch } from "@/src/lib/documents/branches";
 import { DocumentRepo } from "@/src/lib/git/document-repo";
 import { splitOfficeOutlineIntoSections } from "@/src/lib/import/docx-importer";
 import { readDocxOutline } from "@/src/lib/import/officecli";
@@ -155,7 +156,11 @@ async function loadPreviewSource(
 async function loadPreviewSourceFromWorkspace(documentId: string, branchId: string) {
   const repoPath = documentRepoPath(documentId);
   const repo = new DocumentRepo(repoPath);
-  await repo.checkout(branchId);
+  const branch = await resolveDocumentBranch({
+    documentId,
+    branchIdOrName: branchId,
+  });
+  await repo.checkout(branch?.name ?? branchId);
 
   const manifest = documentManifestSchema.parse(
     JSON.parse(await readFile(manifestPath(repoPath), "utf8")),

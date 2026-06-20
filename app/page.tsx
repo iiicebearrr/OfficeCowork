@@ -14,9 +14,9 @@ export default function Home() {
           </div>
           <Link
             className="inline-flex items-center gap-2 rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700"
-            href="/documents/demo/workbench"
+            href="/documents"
           >
-            Open demo workbench
+            Open documents
             <ArrowRight size={16} />
           </Link>
         </header>
@@ -48,8 +48,8 @@ export default function Home() {
           <div className="border border-slate-200 bg-white shadow-[0_18px_50px_rgba(15,23,42,0.08)]">
             <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
               <div>
-                <div className="text-sm font-semibold">Policy Contract</div>
-                <div className="mt-1 text-xs text-slate-500">18 sections, preview v13</div>
+                <div className="text-sm font-semibold">Real document workspace</div>
+                <div className="mt-1 text-xs text-slate-500">Create, branch, edit, review</div>
               </div>
               <span className="flex items-center gap-2 rounded-md bg-blue-50 px-3 py-1.5 text-sm text-blue-700">
                 <GitBranch size={15} />

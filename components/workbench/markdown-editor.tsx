@@ -38,6 +38,7 @@ export function MarkdownEditor({
   onChange,
   onSave,
   saveStatus,
+  sectionTitle,
 }: {
   branchId: string;
   documentId: string;
@@ -45,6 +46,7 @@ export function MarkdownEditor({
   onChange: (value: string) => void;
   onSave: () => void;
   saveStatus: SaveStatus;
+  sectionTitle: string;
 }) {
   const wordCount = markdown.trim()
     ? markdown.trim().split(/\s+/).length.toLocaleString()
@@ -56,7 +58,7 @@ export function MarkdownEditor({
         <div className="min-w-0">
           <h2 className="text-sm font-semibold">Markdown Editor</h2>
           <p className="truncate text-xs text-slate-500">
-            Editing {documentId} on {branchId}
+            Editing {sectionTitle} in {documentId} on {branchId}
           </p>
         </div>
         <button
@@ -83,8 +85,8 @@ export function MarkdownEditor({
       </div>
       <div className="grid min-h-0 grid-cols-[48px_1fr] overflow-hidden">
         <div className="select-none border-r border-[#e5eaf0] bg-slate-50 px-3 py-4 text-right font-mono text-xs leading-7 text-slate-400">
-          {Array.from({ length: 18 }, (_, index) => (
-            <div key={index}>{index + 40}</div>
+          {Array.from({ length: Math.max(markdown.split("\n").length, 12) }, (_, index) => (
+            <div key={index}>{index + 1}</div>
           ))}
         </div>
         <textarea
@@ -95,7 +97,7 @@ export function MarkdownEditor({
         />
       </div>
       <footer className="flex min-w-0 items-center justify-between gap-3 border-t border-[#e5eaf0] px-4 text-xs text-slate-500">
-        <span className="shrink-0">Ln 53, Col 1</span>
+        <span className="shrink-0">Ln 1, Col 1</span>
         <span className="hidden shrink-0 sm:inline">{wordCount} words</span>
         <span className="flex min-w-0 flex-1 items-center justify-center gap-2 overflow-hidden text-slate-600">
           <span className="truncate">

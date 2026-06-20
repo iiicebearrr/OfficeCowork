@@ -3,10 +3,17 @@ import { ZodError } from "zod";
 
 import { applySectionPatch } from "@/src/lib/agent/patch";
 import {
+  AgentProviderNotConfiguredError,
+  loadDefaultSectionDiffProvider,
+} from "@/src/lib/agent/config-service";
+import {
   canDevUserEditAgentSection,
   type AgentSectionPermissionChecker,
 } from "@/src/lib/agent/permissions";
-import { type AgentProvider, MockAgentProvider } from "@/src/lib/agent/provider";
+import {
+  AgentProviderConfigurationError,
+  type AgentProvider,
+} from "@/src/lib/agent/provider";
 import {
   parseAgentSectionDiffRequest,
   type AgentSectionDiffRequest,
@@ -21,24 +28,29 @@ interface SectionDiffRouteDependencies {
   getUserId?: () => Promise<string>;
   canEditSection?: AgentSectionPermissionChecker;
   provider?: AgentProvider;
+  loadProvider?: () => Promise<AgentProvider | null>;
 }
 
 const defaultDependencies = {
   getUserId: getDevUserId,
   canEditSection: canDevUserEditAgentSection,
-  provider: new MockAgentProvider(),
-} satisfies Required<SectionDiffRouteDependencies>;
+  loadProvider: () => loadDefaultSectionDiffProvider(
+    process.env.DEV_ORG_ID ?? "dev-org",
+  ),
+} satisfies Pick<
+  Required<SectionDiffRouteDependencies>,
+  "getUserId" | "canEditSection" | "loadProvider"
+>;
 
 export const POST = createSectionDiffPostHandler();
 
 export function createSectionDiffPostHandler(
   dependencies: SectionDiffRouteDependencies = {},
 ) {
-  const {
-    getUserId,
-    canEditSection,
-    provider,
-  } = { ...defaultDependencies, ...dependencies };
+  const getUserId = dependencies.getUserId ?? defaultDependencies.getUserId;
+  const canEditSection = dependencies.canEditSection ?? defaultDependencies.canEditSection;
+  const provider = dependencies.provider;
+  const loadProvider = dependencies.loadProvider ?? defaultDependencies.loadProvider;
 
   return async function postAgentSectionDiff(request: Request) {
     const rawBody = await readJson(request);
@@ -69,12 +81,20 @@ export function createSectionDiffPostHandler(
       }, { status: 403 });
     }
 
-    const patchResult = await createProviderPatch(provider, body);
+    const providerResult = await resolveProvider({ provider, loadProvider });
+    if (!providerResult.ok) {
+      return NextResponse.json({
+        error: providerResult.error,
+        message: providerResult.message,
+      }, { status: providerResult.status });
+    }
+
+    const patchResult = await createProviderPatch(providerResult.provider, body);
     if (!patchResult.ok) {
       return NextResponse.json({
         error: patchResult.error,
         message: patchResult.message,
-      }, { status: 502 });
+      }, { status: patchResult.status });
     }
 
     const replacementResult = applyPatchSafely(body.sectionMarkdown, patchResult.patch);
@@ -103,6 +123,46 @@ export function createSectionDiffPostHandler(
   };
 }
 
+async function resolveProvider({
+  provider,
+  loadProvider,
+}: {
+  provider?: AgentProvider;
+  loadProvider: () => Promise<AgentProvider | null>;
+}) {
+  if (provider) {
+    return { ok: true as const, provider };
+  }
+
+  try {
+    const loadedProvider = await loadProvider();
+    if (!loadedProvider) {
+      return {
+        ok: false as const,
+        status: 503,
+        error: "agent_provider_not_configured",
+        message: "No enabled Agent and provider are configured",
+      };
+    }
+
+    return { ok: true as const, provider: loadedProvider };
+  } catch (error) {
+    if (
+      error instanceof AgentProviderNotConfiguredError
+      || error instanceof AgentProviderConfigurationError
+    ) {
+      return {
+        ok: false as const,
+        status: 503,
+        error: "agent_provider_not_configured",
+        message: error.message,
+      };
+    }
+
+    throw error;
+  }
+}
+
 async function readJson(request: Request) {
   try {
     return await request.json() as unknown;
@@ -128,13 +188,24 @@ async function createProviderPatch(
     if (error instanceof ZodError) {
       return {
         ok: false as const,
+        status: 502,
         error: "agent_provider_invalid_patch",
         message: "Agent provider returned an invalid section patch",
       };
     }
 
+    if (error instanceof AgentProviderConfigurationError) {
+      return {
+        ok: false as const,
+        status: 503,
+        error: "agent_provider_not_configured",
+        message: error.message,
+      };
+    }
+
     return {
       ok: false as const,
+      status: 502,
       error: "agent_provider_failed",
       message: "Agent provider failed to create a section patch",
     };

@@ -18,24 +18,6 @@ import { OfficePreview } from "./office-preview";
 import { ReviewPanel } from "./review-panel";
 import { StatusBar } from "./status-bar";
 
-const branchId = "draft";
-const sectionId = "sec_2_1";
-
-const initialMarkdown = `## 2. Agreement
-
-### 2.1 Term
-
-This Agreement shall commence on the **Effective Date** and shall continue for an initial term of **twelve (12) months** (the "**Initial Term**"), unless earlier terminated in accordance with Section 2.3.
-
-The term may be extended for successive renewal periods of **twelve (12) months** each, upon mutual written agreement of the parties.
-
-> Renewal is not automatic and is subject to mutual agreement and applicable pricing.
-
-### 2.2 Renewal
-
-Either party may request renewal no later than **thirty (30) days** prior to the end of the then-current term.
-`;
-
 export interface SaveStatus {
   state: "current" | "dirty" | "saving" | "saved_to_workspace" | "error";
   error?: string;
@@ -71,6 +53,7 @@ export interface ReviewStatus {
 export interface ImportStatus {
   state: "idle" | "loading" | "success" | "error";
   error?: string;
+  importId?: string;
   jobId?: string;
 }
 
@@ -110,6 +93,30 @@ interface MergeResponse {
 
 interface ImportAcceptResponse {
   jobId?: string;
+}
+
+interface ImportUploadResponse {
+  importId?: string;
+  jobId?: string;
+}
+
+export interface WorkbenchShellSection {
+  id: string;
+  title: string;
+  level: number;
+  titlePath: string[];
+  markdown: string;
+}
+
+export interface WorkbenchShellProps {
+  documentId: string;
+  title: string;
+  branch: {
+    id: string;
+    name: string;
+  };
+  sections: WorkbenchShellSection[];
+  selectedSectionId: string;
 }
 
 async function postJson<TResponse>(url: string, body: Record<string, unknown>) {
@@ -153,8 +160,19 @@ function errorMessage(error: unknown) {
   return error instanceof Error ? error.message : "Request failed";
 }
 
-export function WorkbenchShell({ documentId }: { documentId: string }) {
-  const [markdown, setMarkdown] = useState(initialMarkdown);
+export function WorkbenchShell({
+  branch,
+  documentId,
+  sections,
+  selectedSectionId: initialSelectedSectionId,
+  title,
+}: WorkbenchShellProps) {
+  const [selectedSectionId, setSelectedSectionId] = useState(
+    initialSelectedSectionId || sections[0]?.id || "",
+  );
+  const [sectionMarkdownById, setSectionMarkdownById] = useState(() => (
+    Object.fromEntries(sections.map((section) => [section.id, section.markdown]))
+  ));
   const [saveStatus, setSaveStatus] = useState<SaveStatus>({ state: "current" });
   const [lockStatus, setLockStatus] = useState<LockStatus>({ state: "idle" });
   const [agentStatus, setAgentStatus] = useState<AgentStatus>({ state: "idle" });
@@ -165,8 +183,19 @@ export function WorkbenchShell({ documentId }: { documentId: string }) {
   const [importStatus, setImportStatus] = useState<ImportStatus>({ state: "idle" });
 
   const documentPath = useMemo(() => encodeURIComponent(documentId), [documentId]);
+  const branchId = branch.id;
+  const selectedSection = useMemo(() => (
+    sections.find((section) => section.id === selectedSectionId) ?? sections[0] ?? null
+  ), [sections, selectedSectionId]);
+  const sectionId = selectedSection?.id ?? "";
+  const markdown = sectionId ? sectionMarkdownById[sectionId] ?? "" : "";
 
   const acquireLock = useCallback(async () => {
+    if (!sectionId) {
+      setLockStatus({ state: "idle" });
+      return;
+    }
+
     setLockStatus({ state: "acquiring" });
 
     try {
@@ -187,22 +216,47 @@ export function WorkbenchShell({ documentId }: { documentId: string }) {
         error: errorMessage(error),
       });
     }
-  }, [documentId]);
+  }, [branchId, documentId, sectionId]);
 
   useEffect(() => {
     void acquireLock();
   }, [acquireLock]);
 
   const handleMarkdownChange = useCallback((value: string) => {
-    setMarkdown(value);
+    setSectionMarkdownById((current) => ({
+      ...current,
+      [sectionId]: value,
+    }));
     setSaveStatus((current) => ({
       ...current,
       state: "dirty",
       error: undefined,
     }));
+  }, [sectionId]);
+
+  const selectSection = useCallback((nextSectionId: string) => {
+    setSelectedSectionId(nextSectionId);
+    setSaveStatus((current) => ({
+      ...current,
+      state: current.state === "saving" ? current.state : "current",
+      error: undefined,
+    }));
+    setReviewStatus((current) => ({
+      ...current,
+      error: undefined,
+      mergeError: undefined,
+    }));
   }, []);
 
   const saveMarkdown = useCallback(async () => {
+    if (!sectionId) {
+      setSaveStatus({
+        state: "error",
+        error: "No section selected",
+      });
+      return;
+    }
+
     setSaveStatus((current) => ({
       ...current,
       state: "saving",
@@ -233,7 +287,7 @@ export function WorkbenchShell({ documentId }: { documentId: string }) {
         error: errorMessage(error),
       }));
     }
-  }, [documentPath, markdown]);
+  }, [branchId, documentPath, markdown, sectionId]);
 
   const runAgentDiff = useCallback(async (instruction: string) => {
     const trimmedInstruction = instruction.trim();
@@ -271,7 +325,7 @@ export function WorkbenchShell({ documentId }: { documentId: string }) {
         error: errorMessage(error),
       });
     }
-  }, [documentId, markdown]);
+  }, [branchId, documentId, markdown, sectionId]);
 
   const requestReview = useCallback(async () => {
     setReviewStatus((current) => ({
@@ -300,7 +354,7 @@ export function WorkbenchShell({ documentId }: { documentId: string }) {
         error: errorMessage(error),
       }));
     }
-  }, [documentPath]);
+  }, [branchId, documentPath]);
 
   const mergeReview = useCallback(async () => {
     setReviewStatus((current) => ({
@@ -331,18 +385,27 @@ export function WorkbenchShell({ documentId }: { documentId: string }) {
         mergeError: errorMessage(error),
       }));
     }
-  }, [documentPath, reviewStatus.reviewId]);
+  }, [branchId, documentPath, reviewStatus.reviewId]);
 
   const acceptImport = useCallback(async () => {
+    if (!importStatus.importId) {
+      setImportStatus({
+        state: "error",
+        error: "Upload a DOCX before accepting imported sections",
+      });
+      return;
+    }
+
     setImportStatus({ state: "loading" });
 
     try {
-      const result = await postJson<ImportAcceptResponse>("/api/imports/demo/accept", {
+      const result = await postJson<ImportAcceptResponse>(`/api/imports/${encodeURIComponent(importStatus.importId)}/accept`, {
         acceptedSectionIds: [sectionId],
       });
 
       setImportStatus({
         state: "success",
+        importId: importStatus.importId,
         jobId: result.jobId,
       });
     } catch (error) {
@@ -351,7 +414,37 @@ export function WorkbenchShell({ documentId }: { documentId: string }) {
         error: errorMessage(error),
       });
     }
-  }, []);
+  }, [importStatus.importId, sectionId]);
+
+  const uploadImport = useCallback(async (file: File) => {
+    setImportStatus({ state: "loading" });
+
+    try {
+      const formData = new FormData();
+      formData.set("file", file);
+      formData.set("branchId", branchId);
+      const response = await fetch(`/api/documents/${documentPath}/import`, {
+        method: "POST",
+        body: formData,
+      });
+      const payload = await readJsonResponse(response) as ImportUploadResponse | null;
+
+      if (!response.ok) {
+        throw new Error(apiErrorMessage(payload, response.status));
+      }
+
+      setImportStatus({
+        state: "success",
+        importId: payload?.importId,
+        jobId: payload?.jobId,
+      });
+    } catch (error) {
+      setImportStatus({
+        state: "error",
+        error: errorMessage(error),
+      });
+    }
+  }, [branchId, documentPath]);
 
   return (
     <div className="grid h-screen overflow-hidden grid-rows-[64px_minmax(0,1fr)_34px] bg-[#f4f6f8] text-[#111827]">
@@ -372,11 +465,11 @@ export function WorkbenchShell({ documentId }: { documentId: string }) {
             <Menu size={18} />
           </button>
           <div className="hidden min-w-0 items-center gap-2 md:flex">
-            <h1 className="truncate text-lg font-semibold">Policy Contract</h1>
+            <h1 className="truncate text-lg font-semibold">{title}</h1>
             <Star className="text-slate-300" size={17} />
             <div className="ml-3 flex items-center gap-2 rounded-md border border-slate-200 bg-slate-50 px-3 py-1.5 text-sm">
               <GitBranch size={15} className="text-slate-500" />
-              <span>Branch: {branchId}</span>
+              <span>Branch: {branch.name}</span>
             </div>
           </div>
         </div>
@@ -404,17 +497,26 @@ export function WorkbenchShell({ documentId }: { documentId: string }) {
       </header>
 
       <main className="grid min-h-0 grid-rows-[minmax(0,1fr)_280px] overflow-hidden lg:grid-cols-[288px_minmax(420px,1fr)_minmax(420px,0.92fr)] lg:grid-rows-none">
-        <DocumentOutline />
+        <DocumentOutline
+          onSelectSection={selectSection}
+          sections={sections}
+          selectedSectionId={sectionId}
+        />
         <MarkdownEditor
-          branchId={branchId}
+          branchId={branch.name}
           documentId={documentId}
           markdown={markdown}
           onChange={handleMarkdownChange}
           onSave={saveMarkdown}
           saveStatus={saveStatus}
+          sectionTitle={selectedSection?.title ?? "No section selected"}
         />
         <aside className="grid min-h-0 grid-rows-[minmax(0,1fr)] border-t border-[#dde3ea] bg-white lg:grid-rows-[minmax(360px,1fr)_260px] lg:border-l lg:border-t-0">
-          <OfficePreview documentId={documentId} />
+          <OfficePreview
+            documentId={documentId}
+            markdown={markdown}
+            title={selectedSection?.title ?? title}
+          />
           <div className="hidden min-h-0 grid-cols-1 overflow-auto border-t border-[#dde3ea] lg:grid lg:grid-cols-3">
             <AgentPanel onRunAgent={runAgentDiff} status={agentStatus} />
             <ReviewPanel
@@ -422,16 +524,21 @@ export function WorkbenchShell({ documentId }: { documentId: string }) {
               onRequestReview={requestReview}
               status={reviewStatus}
             />
-            <ImportComparePanel onAcceptImport={acceptImport} status={importStatus} />
+            <ImportComparePanel
+              onAcceptImport={acceptImport}
+              onUploadImport={uploadImport}
+              selectedSectionTitle={selectedSection?.title ?? "No section selected"}
+              status={importStatus}
+            />
           </div>
         </aside>
       </main>
 
-      <StatusBar
-        branchId={branchId}
-        lockStatus={lockStatus}
-        onAcquireLock={acquireLock}
-        saveStatus={saveStatus}
+        <StatusBar
+          branchId={branch.name}
+          lockStatus={lockStatus}
+          onAcquireLock={acquireLock}
+          saveStatus={saveStatus}
       />
     </div>
   );

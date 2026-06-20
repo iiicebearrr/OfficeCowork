@@ -26,10 +26,10 @@ export default async function DocumentPermissionsPage({
             </thead>
             <tbody className="divide-y divide-slate-200">
               <tr>
-                <td className="px-4 py-4 font-medium">2.1 Term</td>
-                <td className="px-4 py-4 text-slate-600">Legal reviewers</td>
-                <td className="px-4 py-4 text-slate-600">review</td>
-                <td className="px-4 py-4 text-slate-600">section</td>
+                <td className="px-4 py-4 font-medium">No section grants loaded</td>
+                <td className="px-4 py-4 text-slate-600">-</td>
+                <td className="px-4 py-4 text-slate-600">-</td>
+                <td className="px-4 py-4 text-slate-600">-</td>
               </tr>
             </tbody>
           </table>

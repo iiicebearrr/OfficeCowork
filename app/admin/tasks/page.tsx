@@ -10,9 +10,7 @@ export default function TaskQueuePage() {
         </div>
         <div className="mt-6 divide-y divide-slate-200 border-y border-slate-200 bg-white">
           {[
-            ["preview_build", "queued", "Policy Contract"],
-            ["git_merge", "succeeded", "Review review_1"],
-            ["docx_compare", "running", "Import import_7"],
+            ["No jobs loaded", "idle", "Create a document or upload a DOCX to enqueue work"],
           ].map(([type, status, payload]) => (
             <div className="grid gap-2 px-4 py-4 text-sm sm:grid-cols-[180px_120px_1fr]" key={`${type}-${payload}`}>
               <span className="font-medium">{type}</span>

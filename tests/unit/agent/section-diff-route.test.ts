@@ -127,6 +127,15 @@ describe("POST /api/agent/section-diff", () => {
     const handler = createSectionDiffPostHandler({
       getUserId: async () => "u1",
       canEditSection: () => true,
+      provider: {
+        async createSectionPatch(request) {
+          return {
+            type: "replace_section",
+            replacementMarkdown:
+              `${request.sectionMarkdown}\n\n> Agent note: ${request.instruction}\n`,
+          };
+        },
+      },
     });
 
     const response = await handler(sectionDiffRequest({
@@ -153,6 +162,27 @@ describe("POST /api/agent/section-diff", () => {
     ))).toBe(true);
   });
 
+  it("returns 503 when no real provider is configured", async () => {
+    const handler = createSectionDiffPostHandler({
+      getUserId: async () => "u1",
+      canEditSection: () => true,
+      loadProvider: async () => null,
+    });
+
+    const response = await handler(sectionDiffRequest({
+      documentId: "doc_1",
+      sectionId: "sec_1",
+      instruction: "Add a note",
+      sectionMarkdown: "# Section",
+    }));
+
+    expect(response.status).toBe(503);
+    await expect(response.json()).resolves.toEqual({
+      error: "agent_provider_not_configured",
+      message: expect.any(String),
+    });
+  });
+
   it("returns a structured provider failure response", async () => {
     const handler = createSectionDiffPostHandler({
       getUserId: async () => "u1",
@@ -175,6 +205,32 @@ describe("POST /api/agent/section-diff", () => {
     await expect(response.json()).resolves.toEqual({
       error: "agent_provider_failed",
       message: expect.any(String),
+    });
+  });
+
+  it("returns a configuration response when a configured provider is missing credentials", async () => {
+    const handler = createSectionDiffPostHandler({
+      getUserId: async () => "u1",
+      canEditSection: () => true,
+      provider: {
+        async createSectionPatch() {
+          const { AgentProviderConfigurationError } = await import("@/src/lib/agent/provider");
+          throw new AgentProviderConfigurationError("Missing API key");
+        },
+      },
+    });
+
+    const response = await handler(sectionDiffRequest({
+      documentId: "doc_1",
+      sectionId: "sec_1",
+      instruction: "Add a note",
+      sectionMarkdown: "# Section",
+    }));
+
+    expect(response.status).toBe(503);
+    await expect(response.json()).resolves.toEqual({
+      error: "agent_provider_not_configured",
+      message: "Missing API key",
     });
   });
 

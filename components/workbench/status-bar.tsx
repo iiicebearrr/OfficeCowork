@@ -67,7 +67,7 @@ export function StatusBar({
         >
           Lock
         </button>
-        <span className="hidden sm:inline">v13</span>
+        <span className="hidden sm:inline">Live branch</span>
         <Menu className="hidden sm:block" size={14} />
       </div>
     </footer>

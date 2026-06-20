@@ -7,8 +7,30 @@ import { getDevUserId } from "@/src/lib/auth/dev-session";
 import { enqueueJob } from "@/src/lib/jobs/queue";
 import { POST } from "@/app/api/documents/[documentId]/import/route";
 
+const fakeDb = vi.hoisted(() => {
+  const prisma = {
+    importSession: {
+      create: vi.fn(async ({ data }) => ({
+        id: "import_1",
+        ...data,
+      })),
+    },
+  };
+
+  return {
+    prisma,
+    reset() {
+      prisma.importSession.create.mockClear();
+    },
+  };
+});
+
 vi.mock("@/src/lib/auth/dev-session", () => ({
   getDevUserId: vi.fn(),
+}));
+
+vi.mock("@/src/lib/prisma", () => ({
+  prisma: fakeDb.prisma,
 }));
 
 vi.mock("@/src/lib/jobs/queue", () => ({
@@ -21,6 +43,7 @@ const mockedEnqueueJob = vi.mocked(enqueueJob);
 let tempRoot: string;
 
 beforeEach(async () => {
+  fakeDb.reset();
   tempRoot = await mkdtemp(path.join(os.tmpdir(), "officecowork-route-"));
   vi.stubEnv("CONTENT_ROOT", path.join(tempRoot, "documents"));
   mockedGetDevUserId.mockResolvedValue("dev-user");
@@ -58,12 +81,27 @@ describe("POST /api/documents/[documentId]/import", () => {
     });
 
     expect(response.status).toBe(200);
-    await expect(response.json()).resolves.toEqual({ jobId: "job_1" });
+    await expect(response.json()).resolves.toEqual({
+      importId: "import_1",
+      jobId: "job_1",
+    });
+    expect(fakeDb.prisma.importSession.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        documentId: "doc_1",
+        branchId: "branch_1",
+        uploadedByUserId: "dev-user",
+        sourceFilename: "Plan.docx",
+        snapshotPath: expect.stringContaining(path.join(tempRoot, "uploads", "doc_1")),
+        status: "uploaded",
+      }),
+    });
     expect(mockedEnqueueJob).toHaveBeenCalledWith({
       type: "docx_import",
       createdByUserId: "dev-user",
       payload: expect.objectContaining({
+        importId: "import_1",
         documentId: "doc_1",
+        branchId: "branch_1",
         filename: "Plan.docx",
         size: 10,
         contentType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
@@ -87,12 +125,39 @@ describe("POST /api/documents/[documentId]/import", () => {
     });
     expect(mockedEnqueueJob).not.toHaveBeenCalled();
   });
+
+  it("returns 400 when branchId is missing", async () => {
+    const file = new NodeFile(["docx bytes"], "Plan.docx", {
+      type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    }) as unknown as File;
+
+    const response = await POST(requestWithFile(file, { branchId: null }), {
+      params: Promise.resolve({ documentId: "doc_1" }),
+    });
+
+    expect(response.status).toBe(400);
+    await expect(response.json()).resolves.toEqual({
+      error: "branchId is required",
+    });
+    expect(fakeDb.prisma.importSession.create).not.toHaveBeenCalled();
+    expect(mockedEnqueueJob).not.toHaveBeenCalled();
+  });
 });
 
-function requestWithFile(file: File) {
+function requestWithFile(file: File, options: { branchId?: string | null } = {}) {
+  const branchId = options.branchId === undefined ? "branch_1" : options.branchId;
+
   return {
     formData: async () => ({
-      get: (name: string) => (name === "file" ? file : null),
+      get: (name: string) => {
+        if (name === "file") {
+          return file;
+        }
+        if (name === "branchId") {
+          return branchId;
+        }
+        return null;
+      },
     }),
   } as Request;
 }

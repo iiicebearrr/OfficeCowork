@@ -16,11 +16,17 @@ pnpm db:seed
 pnpm dev
 ```
 
-Open `http://localhost:3000/documents/demo/workbench`.
+Open `http://localhost:3000/documents`, create a document, then edit it in
+the generated workbench.
 
 The local database is intentionally exposed on `127.0.0.1:15432` so test and
-demo runs use the project-owned PostgreSQL container instead of any host
+local runs use the project-owned PostgreSQL container instead of any host
 PostgreSQL process on port 5432.
+
+Agent editing is provider-backed. Add a real OpenAI-compatible provider in
+`/admin/agents`, set its secret env var name such as `OPENAI_API_KEY`, then
+restart the app with that env var present. Without an enabled provider and
+agent, Agent requests return a configuration error instead of fabricated edits.
 
 ## Verification
 

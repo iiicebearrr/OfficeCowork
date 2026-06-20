@@ -4,6 +4,7 @@ import simpleGit from "simple-git";
 import { documentManifestSchema } from "@/src/lib/domain/schemas";
 import { documentRepoPath, manifestPath, sectionPath } from "@/src/lib/content/paths";
 import { findSection } from "@/src/lib/content/manifest";
+import { resolveDocumentBranch } from "@/src/lib/documents/branches";
 import { DocumentRepo } from "@/src/lib/git/document-repo";
 
 export class SaveSectionMarkdownError extends Error {
@@ -23,6 +24,7 @@ export interface SaveSectionMarkdownInput {
 export interface SaveSectionMarkdownResult {
   documentId: string;
   branchId: string;
+  branchName: string;
   sectionId: string;
   filename: string;
   checkpointCommit: string;
@@ -51,9 +53,22 @@ export async function saveSectionMarkdown(
     throw new SaveSectionMarkdownError("branchId must target a non-main branch", 400);
   }
 
+  const branch = await resolveDocumentBranch({
+    documentId,
+    branchIdOrName: branchId,
+  });
+
+  if (!branch) {
+    throw new SaveSectionMarkdownError("Document branch not found", 404);
+  }
+
+  if (branch.name === defaultBranchId) {
+    throw new SaveSectionMarkdownError("branchId must target a non-main branch", 400);
+  }
+
   return serializeRepoSave(repoPath, async () => {
     try {
-      await repo.checkout(branchId);
+      await repo.checkout(branch.name);
     } catch (error) {
       throw new SaveSectionMarkdownError("Document branch not found", 404, {
         cause: error,
@@ -74,7 +89,8 @@ export async function saveSectionMarkdown(
 
     return {
       documentId,
-      branchId,
+      branchId: branch.id,
+      branchName: branch.name,
       sectionId,
       filename: section.filename,
       checkpointCommit,
