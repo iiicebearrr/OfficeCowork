@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WorkbenchShell } from "@/components/workbench/workbench-shell";
 
 interface FetchCall {
@@ -75,18 +75,76 @@ const workbenchProps = {
       markdown: "# Scope\n\nServices scope.",
     },
   ],
+  branches: [
+    {
+      id: "branch_1",
+      name: "draft",
+      owner: {
+        id: "user_1",
+        name: "Li Ming",
+        email: "li@example.com",
+      },
+      status: "active",
+      headCommit: "abc123",
+      baseCommit: "base123",
+      createdAt: "2026-06-19T08:00:00.000Z",
+      updatedAt: "2026-06-20T08:00:00.000Z",
+    },
+    {
+      id: "branch_2",
+      name: "legal-review",
+      owner: {
+        id: "user_2",
+        name: "Reviewer",
+        email: "reviewer@example.com",
+      },
+      status: "review",
+      headCommit: "def456",
+      baseCommit: "base123",
+      createdAt: "2026-06-18T08:00:00.000Z",
+      updatedAt: "2026-06-20T07:00:00.000Z",
+    },
+  ],
 };
 
 describe("WorkbenchShell", () => {
+  beforeEach(() => {
+    vi.stubGlobal("ResizeObserver", class ResizeObserver {
+      disconnect() {}
+      observe() {}
+      unobserve() {}
+    });
+  });
+
   afterEach(() => {
     cleanup();
     vi.unstubAllGlobals();
   });
 
-  it("renders the primary workbench regions and acquires the draft section lock", async () => {
+  it("defaults to the current document three-pane workbench and acquires the draft section lock", async () => {
     const { calls } = mockWorkbenchFetch((url) => {
       if (url === "/api/locks") {
         return lockResponse();
+      }
+
+      if (url.startsWith("/api/documents/doc_1/preview-config")) {
+        return jsonResponse({
+          documentType: "word",
+          document: {
+            fileType: "docx",
+            key: "doc_1",
+            title: "Real Contract.docx",
+            url: "/snapshots/doc_1.docx",
+            permissions: {
+              edit: false,
+              download: true,
+              print: true,
+            },
+          },
+          editorConfig: {
+            mode: "view",
+          },
+        });
       }
 
       return jsonResponse({ error: `Unexpected request to ${url}` }, 500);
@@ -94,14 +152,16 @@ describe("WorkbenchShell", () => {
 
     render(<WorkbenchShell {...workbenchProps} />);
 
+    expect(screen.getByRole("button", { name: "当前工作文档" })).toHaveAttribute("aria-pressed", "true");
     expect(screen.getByText("Document Outline")).toBeInTheDocument();
     expect(screen.getByLabelText("Markdown section editor")).toBeInTheDocument();
     expect(screen.getByText("OnlyOffice Preview")).toBeInTheDocument();
-    expect(screen.getByText("Agent")).toBeInTheDocument();
-    expect(screen.getByText("Review")).toBeInTheDocument();
-    expect(screen.getByText("Import Compare")).toBeInTheDocument();
+    expect(screen.queryByText("Agent")).not.toBeInTheDocument();
+    expect(screen.queryByText("Review")).not.toBeInTheDocument();
+    expect(screen.queryByText("Import Compare")).not.toBeInTheDocument();
     expect(screen.getAllByText("Branch: draft").length).toBeGreaterThan(0);
     expect(screen.getByText("Save: current")).toBeInTheDocument();
+
     await waitFor(() => expect(screen.getByText("Lock: active")).toBeInTheDocument());
     expect(screen.getByText("Lock owner: dev-user")).toBeInTheDocument();
 
@@ -112,6 +172,38 @@ describe("WorkbenchShell", () => {
       branchId: "branch_1",
       sectionId: "sec_1",
     });
+  });
+
+  it("switches to branch mode and shows a branch list with right-side preview details", async () => {
+    mockWorkbenchFetch((url) => {
+      if (url === "/api/locks") {
+        return lockResponse();
+      }
+
+      return jsonResponse({ error: `Unexpected request to ${url}` }, 500);
+    });
+
+    render(<WorkbenchShell {...workbenchProps} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "分支" }));
+
+    expect(screen.getByRole("button", { name: "分支" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("heading", { name: "分支列表" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /draft/ })).toHaveAttribute("aria-current", "true");
+    expect(screen.getAllByText("当前分支").length).toBeGreaterThan(0);
+    expect(screen.getByRole("heading", { name: "draft" })).toBeInTheDocument();
+    expect(screen.getByText("Li Ming")).toBeInTheDocument();
+    expect(screen.getByText("Head commit")).toBeInTheDocument();
+    expect(screen.getAllByText("abc123").length).toBeGreaterThan(0);
+    expect(screen.getByText("Intro")).toBeInTheDocument();
+    expect(screen.getByText("Scope")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Markdown section editor")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /legal-review/ }));
+
+    expect(screen.getByRole("heading", { name: "legal-review" })).toBeInTheDocument();
+    expect(screen.getByText("Reviewer")).toBeInTheDocument();
+    expect(screen.getAllByText("def456").length).toBeGreaterThan(0);
   });
 
   it("saves markdown to the autosave API with the draft branch", async () => {
@@ -125,6 +217,26 @@ describe("WorkbenchShell", () => {
           saveState: "saved_to_workspace",
           previewJobId: "job_preview_1",
           checkpointCommit: "abc1234",
+        });
+      }
+
+      if (url.startsWith("/api/documents/doc_1/preview-config")) {
+        return jsonResponse({
+          documentType: "word",
+          document: {
+            fileType: "docx",
+            key: "doc_1",
+            title: "Real Contract.docx",
+            url: "/snapshots/doc_1.docx",
+            permissions: {
+              edit: false,
+              download: true,
+              print: true,
+            },
+          },
+          editorConfig: {
+            mode: "view",
+          },
         });
       }
 
@@ -164,6 +276,26 @@ describe("WorkbenchShell", () => {
         });
       }
 
+      if (url.startsWith("/api/documents/doc_1/preview-config")) {
+        return jsonResponse({
+          documentType: "word",
+          document: {
+            fileType: "docx",
+            key: "doc_1",
+            title: "Real Contract.docx",
+            url: "/snapshots/doc_1.docx",
+            permissions: {
+              edit: false,
+              download: true,
+              print: true,
+            },
+          },
+          editorConfig: {
+            mode: "view",
+          },
+        });
+      }
+
       return jsonResponse({ error: `Unexpected request to ${url}` }, 500);
     });
 
@@ -197,6 +329,26 @@ describe("WorkbenchShell", () => {
         return jsonResponse({ error: "Document manifest not found" }, 404);
       }
 
+      if (url.startsWith("/api/documents/doc_1/preview-config")) {
+        return jsonResponse({
+          documentType: "word",
+          document: {
+            fileType: "docx",
+            key: "doc_1",
+            title: "Real Contract.docx",
+            url: "/snapshots/doc_1.docx",
+            permissions: {
+              edit: false,
+              download: true,
+              print: true,
+            },
+          },
+          editorConfig: {
+            mode: "view",
+          },
+        });
+      }
+
       return jsonResponse({ error: `Unexpected request to ${url}` }, 500);
     });
 
@@ -206,138 +358,6 @@ describe("WorkbenchShell", () => {
 
     await waitFor(() => {
       expect(screen.getByText("Save error: Document manifest not found")).toBeInTheDocument();
-    });
-  });
-
-  it("requests an agent section diff and renders the returned patch summary", async () => {
-    const { calls } = mockWorkbenchFetch((url) => {
-      if (url === "/api/locks") {
-        return lockResponse();
-      }
-
-      if (url === "/api/agent/section-diff") {
-        return jsonResponse({
-          patch: {
-            type: "replace_section",
-            replacementMarkdown: "## 2. Agreement\n\n> Agent note: Add renewal guardrails\n",
-          },
-          diff: [
-            { op: 0, text: "## 2. Agreement\n\n" },
-            { op: 1, text: "> Agent note: Add renewal guardrails\n" },
-          ],
-        });
-      }
-
-      return jsonResponse({ error: `Unexpected request to ${url}` }, 500);
-    });
-
-    render(<WorkbenchShell {...workbenchProps} />);
-
-    fireEvent.change(screen.getByPlaceholderText("Ask a question..."), {
-      target: { value: "Add renewal guardrails" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: /send agent instruction/i }));
-
-    await waitFor(() => expect(screen.getByText("Agent patch: replace_section")).toBeInTheDocument());
-    expect(screen.getByText("Diff additions: 1")).toBeInTheDocument();
-    expect(screen.getByText(/Agent note: Add renewal guardrails/)).toBeInTheDocument();
-
-    const agentCall = calls.find((call) => call.url === "/api/agent/section-diff");
-    expect(agentCall).toBeDefined();
-    expect(requestBody(agentCall as FetchCall)).toMatchObject({
-      documentId: "doc_1",
-      branchId: "branch_1",
-      sectionId: "sec_1",
-      instruction: "Add renewal guardrails",
-    });
-  });
-
-  it("requests review, approves it, and sends the returned review id when merging", async () => {
-    const { calls } = mockWorkbenchFetch((url) => {
-      if (url === "/api/locks") {
-        return lockResponse();
-      }
-
-      if (url === "/api/documents/doc_1/review") {
-        return jsonResponse({ reviewId: "review_1", status: "open" });
-      }
-
-      if (url === "/api/documents/doc_1/review/review_1/approve") {
-        return jsonResponse({ reviewId: "review_1", status: "approved" });
-      }
-
-      if (url === "/api/documents/doc_1/merge") {
-        return jsonResponse({ mergeJobId: "job_merge_1" });
-      }
-
-      return jsonResponse({ error: `Unexpected request to ${url}` }, 500);
-    });
-
-    render(<WorkbenchShell {...workbenchProps} />);
-
-    fireEvent.click(screen.getByRole("button", { name: /request review/i }));
-
-    await waitFor(() => expect(screen.getByText("Review ID: review_1")).toBeInTheDocument());
-    expect(screen.getByText("Review status: open")).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("button", { name: /approve review/i }));
-    await waitFor(() => expect(screen.getByText("Review status: approved")).toBeInTheDocument());
-
-    fireEvent.click(screen.getByRole("button", { name: /merge review/i }));
-
-    await waitFor(() => expect(screen.getByText("Merge job: job_merge_1")).toBeInTheDocument());
-
-    const mergeCall = calls.find((call) => call.url === "/api/documents/doc_1/merge");
-    expect(mergeCall).toBeDefined();
-    expect(requestBody(mergeCall as FetchCall)).toMatchObject({
-      branchId: "branch_1",
-      reviewId: "review_1",
-    });
-  });
-
-  it("uploads an import file before accepting selected sections", async () => {
-    const { calls } = mockWorkbenchFetch((url) => {
-      if (url === "/api/locks") {
-        return lockResponse();
-      }
-
-      if (url === "/api/documents/doc_1/import") {
-        return jsonResponse({ importId: "import_1", jobId: "job_import_1" });
-      }
-
-      if (url === "/api/imports/import_1/accept") {
-        return jsonResponse({ jobId: "job_compare_1" });
-      }
-
-      return jsonResponse({ error: `Unexpected request to ${url}` }, 500);
-    });
-
-    render(<WorkbenchShell {...workbenchProps} />);
-
-    fireEvent.change(screen.getByLabelText(/upload docx/i), {
-      target: {
-        files: [
-          new File(["docx"], "contract.docx", {
-            type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-          }),
-        ],
-      },
-    });
-    fireEvent.click(screen.getByRole("button", { name: /upload for compare/i }));
-
-    await waitFor(() => expect(screen.getByText("Import job: job_import_1")).toBeInTheDocument());
-    expect(screen.getByText("Import ID: import_1")).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("button", { name: /accept selected sections/i }));
-
-    await waitFor(() => expect(screen.getByText("Import job: job_compare_1")).toBeInTheDocument());
-
-    expect(calls.some((call) => call.url === "/api/documents/doc_1/import")).toBe(true);
-
-    const acceptCall = calls.find((call) => call.url === "/api/imports/import_1/accept");
-    expect(acceptCall).toBeDefined();
-    expect(requestBody(acceptCall as FetchCall)).toEqual({
-      acceptedSectionIds: ["sec_1"],
     });
   });
 });

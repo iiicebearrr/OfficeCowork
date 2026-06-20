@@ -1,21 +1,12 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
-import {
-  Bell,
-  GitBranch,
-  Menu,
-  Search,
-  ShieldCheck,
-  Star,
-  Users,
-} from "lucide-react";
-import { AgentPanel } from "./agent-panel";
-import { DocumentOutline } from "./document-outline";
-import { ImportComparePanel } from "./import-compare-panel";
-import { MarkdownEditor } from "./markdown-editor";
-import { OfficePreview } from "./office-preview";
-import { ReviewPanel } from "./review-panel";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Bell, FileText, GitBranch, Menu, Search, ShieldCheck, Star, Users } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Separator } from "@/components/ui/separator";
+import type { DocumentBranchListItem } from "@/src/lib/documents/branches";
+import { BranchWorkspaceView } from "./branch-workspace-view";
+import { DocumentWorkspaceView } from "./document-workspace-view";
 import { StatusBar } from "./status-bar";
 
 export interface SaveStatus {
@@ -53,6 +44,9 @@ export interface ReviewStatus {
   tagState: "idle" | "loading" | "success" | "error";
   tagError?: string;
   tagName?: string;
+  tagsState: "idle" | "loading" | "success" | "error";
+  tagsError?: string;
+  tags: VersionTagListItem[];
 }
 
 export interface ImportStatus {
@@ -60,6 +54,32 @@ export interface ImportStatus {
   error?: string;
   importId?: string;
   jobId?: string;
+  importState?: string;
+  sourceFilename?: string;
+  comparison?: ImportComparison;
+  acceptedSectionIds?: string[];
+}
+
+export interface VersionTagListItem {
+  id: string;
+  tagName: string;
+  commitHash: string;
+  releaseNotes: string | null;
+  createdAt: string;
+  createdBy: string;
+}
+
+export interface ImportComparisonSection {
+  id: string;
+  title: string;
+  status: string;
+  currentSectionId: string | null;
+  importedSectionId: string | null;
+  accepted?: boolean;
+}
+
+export interface ImportComparison {
+  sections: ImportComparisonSection[];
 }
 
 interface AutosaveResponse {
@@ -74,44 +94,6 @@ interface LockResponse {
     userId?: string;
     expiresAt?: string;
   };
-}
-
-interface AgentDiffResponse {
-  patch?: {
-    type?: string;
-    replacementMarkdown?: string;
-  };
-  diff?: Array<{
-    op?: number;
-    text?: string;
-  }>;
-}
-
-interface ReviewResponse {
-  reviewId?: string;
-  status?: string;
-}
-
-interface MergeResponse {
-  mergeJobId?: string;
-}
-
-interface ApproveReviewResponse {
-  reviewId?: string;
-  status?: string;
-}
-
-interface VersionTagResponse {
-  tagName?: string;
-}
-
-interface ImportAcceptResponse {
-  jobId?: string;
-}
-
-interface ImportUploadResponse {
-  importId?: string;
-  jobId?: string;
 }
 
 export interface WorkbenchShellSection {
@@ -129,9 +111,14 @@ export interface WorkbenchShellProps {
     id: string;
     name: string;
   };
+  branches: DocumentBranchListItem[];
   sections: WorkbenchShellSection[];
   selectedSectionId: string;
 }
+
+type WorkbenchMode = "document" | "branches";
+
+const AUTOSAVE_DEBOUNCE_MS = 900;
 
 async function postJson<TResponse>(url: string, body: Record<string, unknown>) {
   const response = await fetch(url, {
@@ -176,11 +163,13 @@ function errorMessage(error: unknown) {
 
 export function WorkbenchShell({
   branch,
+  branches,
   documentId,
   sections,
   selectedSectionId: initialSelectedSectionId,
   title,
 }: WorkbenchShellProps) {
+  const [mode, setMode] = useState<WorkbenchMode>("document");
   const [selectedSectionId, setSelectedSectionId] = useState(
     initialSelectedSectionId || sections[0]?.id || "",
   );
@@ -189,14 +178,6 @@ export function WorkbenchShell({
   ));
   const [saveStatus, setSaveStatus] = useState<SaveStatus>({ state: "current" });
   const [lockStatus, setLockStatus] = useState<LockStatus>({ state: "idle" });
-  const [agentStatus, setAgentStatus] = useState<AgentStatus>({ state: "idle" });
-  const [reviewStatus, setReviewStatus] = useState<ReviewStatus>({
-    state: "idle",
-    approveState: "idle",
-    mergeState: "idle",
-    tagState: "idle",
-  });
-  const [importStatus, setImportStatus] = useState<ImportStatus>({ state: "idle" });
 
   const documentPath = useMemo(() => encodeURIComponent(documentId), [documentId]);
   const branchId = branch.id;
@@ -205,6 +186,7 @@ export function WorkbenchShell({
   ), [sections, selectedSectionId]);
   const sectionId = selectedSection?.id ?? "";
   const markdown = sectionId ? sectionMarkdownById[sectionId] ?? "" : "";
+  const autosaveTimerRef = useRef<number | null>(null);
 
   const acquireLock = useCallback(async () => {
     if (!sectionId) {
@@ -257,12 +239,6 @@ export function WorkbenchShell({
       state: current.state === "saving" ? current.state : "current",
       error: undefined,
     }));
-      setReviewStatus((current) => ({
-        ...current,
-        error: undefined,
-        approveError: undefined,
-        mergeError: undefined,
-      }));
   }, []);
 
   const saveMarkdown = useCallback(async () => {
@@ -306,334 +282,155 @@ export function WorkbenchShell({
     }
   }, [branchId, documentPath, markdown, sectionId]);
 
-  const runAgentDiff = useCallback(async (instruction: string) => {
-    const trimmedInstruction = instruction.trim();
-    if (!trimmedInstruction) {
-      setAgentStatus({
-        state: "error",
-        error: "Instruction is required",
-      });
+  useEffect(() => {
+    if (saveStatus.state !== "dirty" || !sectionId) {
       return;
     }
 
-    setAgentStatus({ state: "running" });
-
-    try {
-      const result = await postJson<AgentDiffResponse>("/api/agent/section-diff", {
-        documentId,
-        branchId,
-        sectionId,
-        instruction: trimmedInstruction,
-        sectionMarkdown: markdown,
-      });
-
-      const addedParts = result.diff?.filter((part) => part.op === 1) ?? [];
-      setAgentStatus({
-        state: "success",
-        patchType: result.patch?.type ?? "unknown_patch",
-        additions: addedParts.length,
-        summary: addedParts[0]?.text?.trim()
-          || result.patch?.replacementMarkdown?.trim()
-          || "Patch returned",
-      });
-    } catch (error) {
-      setAgentStatus({
-        state: "error",
-        error: errorMessage(error),
-      });
-    }
-  }, [branchId, documentId, markdown, sectionId]);
-
-  const requestReview = useCallback(async () => {
-    setReviewStatus((current) => ({
-      ...current,
-      state: "loading",
-      error: undefined,
-    }));
-
-    try {
-      const result = await postJson<ReviewResponse>(
-        `/api/documents/${documentPath}/review`,
-        { branchId },
-      );
-
-      setReviewStatus((current) => ({
-        ...current,
-        state: "success",
-        reviewId: result.reviewId,
-        status: result.status,
-        error: undefined,
-      }));
-    } catch (error) {
-      setReviewStatus((current) => ({
-        ...current,
-        state: "error",
-        error: errorMessage(error),
-      }));
-    }
-  }, [branchId, documentPath]);
-
-  const mergeReview = useCallback(async () => {
-    setReviewStatus((current) => ({
-      ...current,
-      mergeState: "loading",
-      mergeError: undefined,
-    }));
-
-    try {
-      const result = await postJson<MergeResponse>(
-        `/api/documents/${documentPath}/merge`,
-        {
-          branchId,
-          ...(reviewStatus.reviewId ? { reviewId: reviewStatus.reviewId } : {}),
-        },
-      );
-
-      setReviewStatus((current) => ({
-        ...current,
-        mergeState: "success",
-        mergeJobId: result.mergeJobId,
-        mergeError: undefined,
-      }));
-    } catch (error) {
-      setReviewStatus((current) => ({
-        ...current,
-        mergeState: "error",
-        mergeError: errorMessage(error),
-      }));
-    }
-  }, [branchId, documentPath, reviewStatus.reviewId]);
-
-  const approveReviewRequest = useCallback(async () => {
-    if (!reviewStatus.reviewId) {
-      setReviewStatus((current) => ({
-        ...current,
-        approveState: "error",
-        approveError: "Request a review before approving it",
-      }));
-      return;
+    if (autosaveTimerRef.current !== null) {
+      window.clearTimeout(autosaveTimerRef.current);
     }
 
-    setReviewStatus((current) => ({
-      ...current,
-      approveState: "loading",
-      approveError: undefined,
-    }));
+    autosaveTimerRef.current = window.setTimeout(() => {
+      void saveMarkdown();
+      autosaveTimerRef.current = null;
+    }, AUTOSAVE_DEBOUNCE_MS);
 
-    try {
-      const result = await postJson<ApproveReviewResponse>(
-        `/api/documents/${documentPath}/review/${encodeURIComponent(reviewStatus.reviewId)}/approve`,
-        {},
-      );
-
-      setReviewStatus((current) => ({
-        ...current,
-        approveState: "success",
-        status: result.status,
-        approveError: undefined,
-      }));
-    } catch (error) {
-      setReviewStatus((current) => ({
-        ...current,
-        approveState: "error",
-        approveError: errorMessage(error),
-      }));
-    }
-  }, [documentPath, reviewStatus.reviewId]);
-
-  const createTag = useCallback(async (tagName: string) => {
-    const trimmedTagName = tagName.trim();
-    if (!trimmedTagName) {
-      setReviewStatus((current) => ({
-        ...current,
-        tagState: "error",
-        tagError: "Tag name is required",
-      }));
-      return;
-    }
-
-    setReviewStatus((current) => ({
-      ...current,
-      tagState: "loading",
-      tagError: undefined,
-    }));
-
-    try {
-      const result = await postJson<VersionTagResponse>(
-        `/api/documents/${documentPath}/tags`,
-        { tagName: trimmedTagName },
-      );
-
-      setReviewStatus((current) => ({
-        ...current,
-        tagState: "success",
-        tagName: result.tagName ?? trimmedTagName,
-        tagError: undefined,
-      }));
-    } catch (error) {
-      setReviewStatus((current) => ({
-        ...current,
-        tagState: "error",
-        tagError: errorMessage(error),
-      }));
-    }
-  }, [documentPath]);
-
-  const acceptImport = useCallback(async () => {
-    if (!importStatus.importId) {
-      setImportStatus({
-        state: "error",
-        error: "Upload a DOCX before accepting imported sections",
-      });
-      return;
-    }
-
-    setImportStatus({ state: "loading" });
-
-    try {
-      const result = await postJson<ImportAcceptResponse>(`/api/imports/${encodeURIComponent(importStatus.importId)}/accept`, {
-        acceptedSectionIds: [sectionId],
-      });
-
-      setImportStatus({
-        state: "success",
-        importId: importStatus.importId,
-        jobId: result.jobId,
-      });
-    } catch (error) {
-      setImportStatus({
-        state: "error",
-        error: errorMessage(error),
-      });
-    }
-  }, [importStatus.importId, sectionId]);
-
-  const uploadImport = useCallback(async (file: File) => {
-    setImportStatus({ state: "loading" });
-
-    try {
-      const formData = new FormData();
-      formData.set("file", file);
-      formData.set("branchId", branchId);
-      const response = await fetch(`/api/documents/${documentPath}/import`, {
-        method: "POST",
-        body: formData,
-      });
-      const payload = await readJsonResponse(response) as ImportUploadResponse | null;
-
-      if (!response.ok) {
-        throw new Error(apiErrorMessage(payload, response.status));
+    return () => {
+      if (autosaveTimerRef.current !== null) {
+        window.clearTimeout(autosaveTimerRef.current);
+        autosaveTimerRef.current = null;
       }
-
-      setImportStatus({
-        state: "success",
-        importId: payload?.importId,
-        jobId: payload?.jobId,
-      });
-    } catch (error) {
-      setImportStatus({
-        state: "error",
-        error: errorMessage(error),
-      });
-    }
-  }, [branchId, documentPath]);
+    };
+  }, [saveStatus.state, sectionId, markdown, saveMarkdown]);
 
   return (
-    <div className="grid h-screen overflow-hidden grid-rows-[64px_minmax(0,1fr)_34px] bg-[#f4f6f8] text-[#111827]">
-      <header className="flex min-w-0 items-center justify-between border-b border-[#dde3ea] bg-white px-4">
+    <div className="grid h-screen overflow-hidden grid-rows-[64px_minmax(0,1fr)_34px] bg-background text-foreground">
+      <header className="flex min-w-0 items-center justify-between border-b border-border bg-card px-4">
         <div className="flex min-w-0 items-center gap-4">
           <div className="flex items-center gap-2">
-            <div className="grid size-8 place-items-center rounded-md bg-blue-600 text-sm font-semibold text-white">
+            <div className="grid size-8 place-items-center rounded-md bg-primary text-sm font-semibold text-primary-foreground">
               OC
             </div>
-            <span className="text-lg font-semibold text-blue-700">OfficeCowork</span>
+            <span className="text-lg font-semibold text-primary">OfficeCowork</span>
           </div>
-          <button
-            aria-label="Toggle navigation"
-            className="grid size-9 place-items-center rounded-md border border-transparent text-slate-600 hover:border-slate-200 hover:bg-slate-50"
-            title="Toggle navigation"
-            type="button"
-          >
-            <Menu size={18} />
-          </button>
+          <Button aria-label="Toggle navigation" size="icon" title="Toggle navigation" type="button" variant="ghost">
+            <Menu />
+          </Button>
           <div className="hidden min-w-0 items-center gap-2 md:flex">
             <h1 className="truncate text-lg font-semibold">{title}</h1>
-            <Star className="text-slate-300" size={17} />
-            <div className="ml-3 flex items-center gap-2 rounded-md border border-slate-200 bg-slate-50 px-3 py-1.5 text-sm">
-              <GitBranch size={15} className="text-slate-500" />
+            <Star className="text-muted-foreground" size={17} />
+            <div className="ml-3 flex items-center gap-2 rounded-md border border-border bg-muted px-3 py-1.5 text-sm">
+              <GitBranch size={15} className="text-muted-foreground" />
               <span>Branch: {branch.name}</span>
             </div>
           </div>
         </div>
-        <div className="flex items-center gap-2 text-slate-600">
+        <div className="flex items-center gap-1 text-muted-foreground">
           {[
             ["Search", Search],
             ["Notifications", Bell],
             ["Collaborators", Users],
             ["Permissions", ShieldCheck],
           ].map(([label, Icon]) => (
-            <button
+            <Button
               aria-label={label as string}
-              className="hidden size-9 place-items-center rounded-md border border-transparent hover:border-slate-200 hover:bg-slate-50 sm:grid"
+              className="hidden sm:inline-flex"
               key={label as string}
+              size="icon"
               title={label as string}
               type="button"
+              variant="ghost"
             >
               <Icon size={17} />
-            </button>
+            </Button>
           ))}
-          <div className="grid size-9 place-items-center rounded-full bg-slate-100 text-sm font-medium text-slate-700">
+          <div className="ml-1 grid size-9 place-items-center rounded-full bg-muted text-sm font-medium text-foreground">
             AB
           </div>
         </div>
       </header>
 
-      <main className="grid min-h-0 grid-rows-[minmax(0,1fr)_280px] overflow-hidden lg:grid-cols-[288px_minmax(420px,1fr)_minmax(420px,0.92fr)] lg:grid-rows-none">
-        <DocumentOutline
-          onSelectSection={selectSection}
-          sections={sections}
-          selectedSectionId={sectionId}
-        />
-        <MarkdownEditor
-          branchId={branch.name}
-          documentId={documentId}
-          markdown={markdown}
-          onChange={handleMarkdownChange}
-          onSave={saveMarkdown}
-          saveStatus={saveStatus}
-          sectionTitle={selectedSection?.title ?? "No section selected"}
-        />
-        <aside className="grid min-h-0 grid-rows-[minmax(0,1fr)] border-t border-[#dde3ea] bg-white lg:grid-rows-[minmax(360px,1fr)_260px] lg:border-l lg:border-t-0">
-          <OfficePreview
-            documentId={documentId}
-            markdown={markdown}
-            title={selectedSection?.title ?? title}
-          />
-          <div className="hidden min-h-0 grid-cols-1 overflow-auto border-t border-[#dde3ea] lg:grid lg:grid-cols-3">
-            <AgentPanel onRunAgent={runAgentDiff} status={agentStatus} />
-            <ReviewPanel
-              onCreateTag={createTag}
-              onApproveReview={approveReviewRequest}
-              onMergeReview={mergeReview}
-              onRequestReview={requestReview}
-              status={reviewStatus}
+      <div className="grid min-h-0 grid-cols-[86px_minmax(0,1fr)] overflow-hidden">
+        <nav className="flex min-h-0 flex-col border-r border-border bg-card">
+          <div className="flex flex-1 flex-col gap-2 p-2">
+            <WorkspaceModeButton
+              active={mode === "document"}
+              icon={<FileText className="size-4" />}
+              label="当前工作文档"
+              onClick={() => setMode("document")}
             />
-            <ImportComparePanel
-              onAcceptImport={acceptImport}
-              onUploadImport={uploadImport}
-              selectedSectionTitle={selectedSection?.title ?? "No section selected"}
-              status={importStatus}
+            <WorkspaceModeButton
+              active={mode === "branches"}
+              icon={<GitBranch className="size-4" />}
+              label="分支"
+              onClick={() => setMode("branches")}
             />
           </div>
-        </aside>
-      </main>
+          <Separator />
+          <div className="px-2 py-3 text-center text-[11px] text-muted-foreground">
+            Workbench
+          </div>
+        </nav>
 
-        <StatusBar
-          branchId={branch.name}
-          lockStatus={lockStatus}
-          onAcquireLock={acquireLock}
-          saveStatus={saveStatus}
+        {mode === "document" ? (
+          <DocumentWorkspaceView
+            branchId={branch.id}
+            branchName={branch.name}
+            documentId={documentId}
+            markdown={markdown}
+            onChangeMarkdown={handleMarkdownChange}
+            onSaveMarkdown={saveMarkdown}
+            onSelectSection={selectSection}
+            saveStatus={saveStatus}
+            sectionTitle={selectedSection?.title ?? "No section selected"}
+            sections={sections}
+            selectedSectionId={sectionId}
+            title={title}
+          />
+        ) : (
+          <BranchWorkspaceView
+            branches={branches}
+            currentBranchId={branch.id}
+            sections={sections}
+          />
+        )}
+      </div>
+
+      <StatusBar
+        branchId={branch.name}
+        lockStatus={lockStatus}
+        onAcquireLock={acquireLock}
+        saveStatus={saveStatus}
       />
     </div>
+  );
+}
+
+function WorkspaceModeButton({
+  active,
+  icon,
+  label,
+  onClick,
+}: {
+  active: boolean;
+  icon: ReactNode;
+  label: string;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      aria-pressed={active}
+      className={`flex min-h-16 flex-col items-center justify-center gap-1 rounded-md px-2 text-[11px] font-medium transition ${
+        active
+          ? "bg-primary text-primary-foreground"
+          : "text-muted-foreground hover:bg-muted hover:text-foreground"
+      }`}
+      onClick={onClick}
+      type="button"
+    >
+      {icon}
+      <span className="leading-tight">{label}</span>
+    </button>
   );
 }

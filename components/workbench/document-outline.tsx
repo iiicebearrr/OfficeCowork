@@ -1,12 +1,4 @@
-import {
-  FileText,
-  Filter,
-  GitPullRequest,
-  History,
-  MessageSquare,
-  MoreHorizontal,
-  Plus,
-} from "lucide-react";
+import { Filter, MoreHorizontal, Plus } from "lucide-react";
 import type { WorkbenchShellSection } from "./workbench-shell";
 
 export function DocumentOutline({
@@ -19,25 +11,7 @@ export function DocumentOutline({
   selectedSectionId: string;
 }) {
   return (
-    <aside className="hidden min-h-0 border-r border-[#dde3ea] bg-white lg:grid lg:grid-cols-[60px_1fr]">
-      <nav className="flex flex-col items-center gap-3 border-r border-[#e5eaf0] py-4 text-slate-500">
-        {[
-          ["Document", FileText],
-          ["Branches", GitPullRequest],
-          ["History", History],
-          ["Comments", MessageSquare],
-        ].map(([label, Icon], index) => (
-          <button
-            aria-label={label as string}
-            className={`grid size-9 place-items-center rounded-md ${index === 0 ? "bg-blue-50 text-blue-700" : "hover:bg-slate-50"}`}
-            key={label as string}
-            title={label as string}
-            type="button"
-          >
-            <Icon size={18} />
-          </button>
-        ))}
-      </nav>
+    <aside className="grid h-full min-h-0 border-r border-[#dde3ea] bg-white">
       <section className="min-h-0 overflow-auto">
         <div className="flex h-12 items-center justify-between border-b border-[#e5eaf0] px-4">
           <h2 className="text-sm font-semibold">Document Outline</h2>
