@@ -1,5 +1,9 @@
 import { revalidatePath } from "next/cache";
 
+import {
+  assignUserToTeam,
+  removeTeamMembership,
+} from "@/src/lib/admin/org-service";
 import { getDevUserId } from "@/src/lib/auth/dev-session";
 import { prisma } from "@/src/lib/prisma";
 
@@ -108,6 +112,48 @@ export default async function OrganizationsAdminPage() {
           </form>
         </div>
 
+        <form action={assignMembershipAction} className="mt-6 border border-slate-200 bg-white p-5">
+          <h2 className="text-sm font-semibold">Assign Existing User</h2>
+          <div className="mt-4 grid gap-3 md:grid-cols-[1fr_1fr_160px_auto]">
+            <label className="grid gap-1 text-sm">
+              <span className="font-medium text-slate-700">User</span>
+              <select
+                className="rounded-md border border-slate-200 px-3 py-2 text-sm"
+                disabled={users.length === 0}
+                name="userId"
+                required
+              >
+                {users.map((user) => (
+                  <option key={user.id} value={user.id}>
+                    {user.name} · {user.email}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="grid gap-1 text-sm">
+              <span className="font-medium text-slate-700">Team</span>
+              <select
+                className="rounded-md border border-slate-200 px-3 py-2 text-sm"
+                disabled={teams.length === 0}
+                name="teamId"
+                required
+              >
+                {teams.map((team) => (
+                  <option key={team.id} value={team.id}>
+                    {team.organization.name} · {team.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <TextField defaultValue="member" label="Role" name="role" placeholder="member" />
+            <div className="self-end">
+              <SubmitButton disabled={users.length === 0 || teams.length === 0}>
+                Assign
+              </SubmitButton>
+            </div>
+          </div>
+        </form>
+
         <DataTable
           columns={["Organization", "Teams", "Documents"]}
           emptyText="No organizations created."
@@ -130,20 +176,7 @@ export default async function OrganizationsAdminPage() {
           title="Teams"
         />
 
-        <DataTable
-          columns={["User", "Email", "Memberships"]}
-          emptyText="No users created."
-          rows={users.map((user) => [
-            user.name,
-            user.email,
-            user.memberships.length === 0
-              ? "No team"
-              : user.memberships.map((membership) => (
-                `${membership.team.organization.name} · ${membership.team.name} · ${membership.role}`
-              )).join(", "),
-          ])}
-          title="Users"
-        />
+        <UsersTable users={users} />
       </section>
     </main>
   );
@@ -211,6 +244,24 @@ async function createUserAction(formData: FormData) {
   revalidatePath("/admin/orgs");
 }
 
+async function assignMembershipAction(formData: FormData) {
+  "use server";
+
+  await assignUserToTeam({
+    userId: requiredFormValue(formData, "userId"),
+    teamId: requiredFormValue(formData, "teamId"),
+    role: formValue(formData, "role") || "member",
+  });
+  revalidatePath("/admin/orgs");
+}
+
+async function removeMembershipAction(formData: FormData) {
+  "use server";
+
+  await removeTeamMembership(requiredFormValue(formData, "membershipId"));
+  revalidatePath("/admin/orgs");
+}
+
 function DataTable({
   columns,
   emptyText,
@@ -249,6 +300,82 @@ function DataTable({
                   {cell}
                 </td>
               ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function UsersTable({
+  users,
+}: {
+  users: Array<{
+    name: string;
+    email: string;
+    memberships: Array<{
+      id: string;
+      role: string;
+      team: {
+        name: string;
+        organization: {
+          name: string;
+        };
+      };
+    }>;
+  }>;
+}) {
+  return (
+    <div className="mt-6 overflow-hidden border border-slate-200 bg-white">
+      <div className="border-b border-slate-200 px-4 py-3">
+        <h2 className="text-sm font-semibold">Users</h2>
+      </div>
+      <table className="w-full text-left text-sm">
+        <thead className="bg-slate-50 text-xs text-slate-500">
+          <tr>
+            <th className="px-4 py-3 font-medium">User</th>
+            <th className="px-4 py-3 font-medium">Email</th>
+            <th className="px-4 py-3 font-medium">Memberships</th>
+          </tr>
+        </thead>
+        <tbody className="divide-y divide-slate-200">
+          {users.length === 0 ? (
+            <tr>
+              <td className="px-4 py-6 text-slate-500" colSpan={3}>
+                No users created.
+              </td>
+            </tr>
+          ) : users.map((user) => (
+            <tr key={user.email}>
+              <td className="px-4 py-4 text-slate-600">{user.name}</td>
+              <td className="px-4 py-4 text-slate-600">{user.email}</td>
+              <td className="px-4 py-4 text-slate-600">
+                {user.memberships.length === 0 ? (
+                  "No team"
+                ) : (
+                  <div className="flex flex-wrap gap-2">
+                    {user.memberships.map((membership) => (
+                      <form
+                        action={removeMembershipAction}
+                        className="inline-flex items-center gap-2 rounded-md bg-slate-100 px-2 py-1"
+                        key={membership.id}
+                      >
+                        <input name="membershipId" type="hidden" value={membership.id} />
+                        <span>
+                          {membership.team.organization.name} · {membership.team.name} · {membership.role}
+                        </span>
+                        <button
+                          className="rounded px-1 text-xs font-medium text-rose-700 hover:bg-rose-50"
+                          type="submit"
+                        >
+                          Remove
+                        </button>
+                      </form>
+                    ))}
+                  </div>
+                )}
+              </td>
             </tr>
           ))}
         </tbody>

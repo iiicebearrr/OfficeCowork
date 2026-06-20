@@ -46,6 +46,10 @@ export class DocumentRepo {
     return this.client().merge(["--no-ff", "--no-edit", branchName]);
   }
 
+  async headCommit() {
+    return (await this.client().revparse(["HEAD"])).trim();
+  }
+
   async tag(tagName: string, message: string) {
     await this.client().addAnnotatedTag(tagName, message);
   }

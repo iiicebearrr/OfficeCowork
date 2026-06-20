@@ -50,6 +50,7 @@ export async function POST(
 
   const job = await enqueueJob({
     type: "docx_import",
+    documentId: upload.documentId,
     createdByUserId: userId,
     payload: {
       importId: importSession.id,

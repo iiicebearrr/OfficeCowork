@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getDevUserId } from "@/src/lib/auth/dev-session";
 import { enqueueJob } from "@/src/lib/jobs/queue";
+import { prisma } from "@/src/lib/prisma";
 
 export async function POST(
   request: Request,
@@ -26,8 +27,18 @@ export async function POST(
     );
   }
 
+  const importSession = await prisma.importSession.findUnique({
+    where: { id: importId },
+    select: { documentId: true },
+  });
+
+  if (!importSession) {
+    return NextResponse.json({ error: "import session not found" }, { status: 404 });
+  }
+
   const job = await enqueueJob({
     type: "docx_compare",
+    documentId: importSession.documentId,
     createdByUserId: userId,
     payload: {
       importId,

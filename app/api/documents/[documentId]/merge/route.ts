@@ -39,6 +39,7 @@ export async function POST(
 
   const userId = await getDevUserId();
   const job = await requestReviewMerge({
+    documentId: documentId.trim(),
     reviewId: review.id,
     userId,
   });

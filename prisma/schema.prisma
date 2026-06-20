@@ -53,6 +53,7 @@ model Organization {
   updatedAt        DateTime          @updatedAt
   teams            Team[]
   documents        Document[]
+  documentFolders  DocumentFolder[]
   permissionGrants PermissionGrant[]
   agentProviders   AgentProvider[]
   agents           Agent[]
@@ -82,6 +83,7 @@ model User {
   createdJobs        Job[]
   auditEvents        AuditEvent[]
   createdDocuments   Document[]       @relation("DocumentCreator")
+  createdFolders     DocumentFolder[] @relation("DocumentFolderCreator")
   sectionLocks       SectionLock[]    @relation("SectionLockUser")
   requestedReviews   Review[]         @relation("ReviewRequester")
   reviewAssignments  Review[]         @relation("ReviewReviewer")
@@ -106,6 +108,8 @@ model Document {
   id              String          @id @default(cuid())
   organizationId  String
   organization    Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  folderId        String?
+  folder          DocumentFolder? @relation(fields: [folderId], references: [id], onDelete: SetNull)
   title           String
   repoPath        String
   createdByUserId String?
@@ -121,7 +125,26 @@ model Document {
   auditEvents     AuditEvent[]
 
   @@index([organizationId])
+  @@index([folderId])
   @@index([createdByUserId])
+}
+
+model DocumentFolder {
+  id              String           @id @default(cuid())
+  organizationId  String
+  organization    Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  parentId        String?
+  parent          DocumentFolder?  @relation("DocumentFolderHierarchy", fields: [parentId], references: [id], onDelete: Cascade)
+  children        DocumentFolder[] @relation("DocumentFolderHierarchy")
+  name            String
+  createdByUserId String?
+  createdBy       User?            @relation("DocumentFolderCreator", fields: [createdByUserId], references: [id], onDelete: SetNull)
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+  documents       Document[]
+
+  @@index([organizationId])
+  @@index([parentId])
 }
 
 model Section {

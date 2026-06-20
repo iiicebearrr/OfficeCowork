@@ -1,16 +1,18 @@
 import { Prisma } from "@prisma/client";
-import type { JobType } from "@/src/lib/domain/types";
+import type { JobStatus, JobType } from "@/src/lib/domain/types";
 import { prisma } from "@/src/lib/prisma";
 
 export interface EnqueueJobInput {
   type: JobType;
   payload: Prisma.InputJsonValue;
+  documentId?: string;
   createdByUserId?: string;
 }
 
-export async function enqueueJob({ type, payload, createdByUserId }: EnqueueJobInput) {
+export async function enqueueJob({ type, payload, documentId, createdByUserId }: EnqueueJobInput) {
   return prisma.job.create({
     data: {
+      documentId,
       type,
       payload,
       status: "queued",
@@ -79,6 +81,50 @@ export async function claimNextJob() {
       where: { id: nextJob.id },
     });
   }
+}
+
+export interface JobListItem {
+  id: string;
+  type: JobType;
+  status: JobStatus;
+  attempts: number;
+  payload: unknown;
+  result: unknown;
+  error: string | null;
+  documentTitle: string | null;
+  createdAt: string;
+  updatedAt: string;
+  startedAt: string | null;
+  finishedAt: string | null;
+}
+
+export async function listRecentJobs(limit = 50): Promise<JobListItem[]> {
+  const jobs = await prisma.job.findMany({
+    orderBy: { createdAt: "desc" },
+    take: limit,
+    include: {
+      document: {
+        select: {
+          title: true,
+        },
+      },
+    },
+  });
+
+  return jobs.map((job) => ({
+    id: job.id,
+    type: job.type,
+    status: job.status,
+    attempts: job.attempts,
+    payload: job.payload,
+    result: job.result,
+    error: job.error,
+    documentTitle: job.document?.title ?? null,
+    createdAt: job.createdAt.toISOString(),
+    updatedAt: job.updatedAt.toISOString(),
+    startedAt: job.startedAt?.toISOString() ?? null,
+    finishedAt: job.finishedAt?.toISOString() ?? null,
+  }));
 }
 
 function normalizeJobError(error: unknown) {

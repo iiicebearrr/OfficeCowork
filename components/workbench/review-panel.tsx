@@ -1,17 +1,24 @@
 "use client";
 
+import { useState } from "react";
 import { MessageCircle } from "lucide-react";
 import type { ReviewStatus } from "./workbench-shell";
 
 export function ReviewPanel({
+  onCreateTag,
+  onApproveReview,
   onMergeReview,
   onRequestReview,
   status,
 }: {
+  onCreateTag: (tagName: string) => void;
+  onApproveReview: () => void;
   onMergeReview: () => void;
   onRequestReview: () => void;
   status: ReviewStatus;
 }) {
+  const [tagName, setTagName] = useState("");
+
   return (
     <section className="min-h-0 overflow-auto border-r border-[#e5eaf0] p-3">
       <div className="flex items-center justify-between">
@@ -36,20 +43,48 @@ export function ReviewPanel({
         {status.state === "loading" ? "Requesting review..." : "Request review"}
       </button>
       <button
+        className="mt-2 w-full rounded-md border border-slate-200 px-3 py-2 text-xs font-medium text-blue-700 hover:bg-blue-50 disabled:cursor-not-allowed disabled:opacity-60"
+        disabled={!status.reviewId || status.approveState === "loading"}
+        onClick={onApproveReview}
+        type="button"
+      >
+        {status.approveState === "loading" ? "Approving..." : "Approve review"}
+      </button>
+      <button
         className="mt-2 w-full rounded-md bg-blue-600 px-3 py-2 text-xs font-medium text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:bg-slate-300"
-        disabled={!status.reviewId || status.mergeState === "loading"}
+        disabled={!status.reviewId || status.status !== "approved" || status.mergeState === "loading"}
         onClick={onMergeReview}
         type="button"
       >
         {status.mergeState === "loading" ? "Merging..." : "Merge review"}
       </button>
+      <label className="mt-2 flex items-center gap-2 rounded-md border border-slate-200 px-2 py-1.5 text-xs text-slate-500 focus-within:border-blue-300">
+        <span className="sr-only">Version tag</span>
+        <input
+          className="min-w-0 flex-1 outline-none"
+          onChange={(event) => setTagName(event.target.value)}
+          placeholder="v1.0.0"
+          value={tagName}
+        />
+        <button
+          className="rounded-md bg-slate-950 px-2 py-1 font-medium text-white disabled:cursor-not-allowed disabled:bg-slate-300"
+          disabled={status.tagState === "loading"}
+          onClick={() => onCreateTag(tagName)}
+          type="button"
+        >
+          {status.tagState === "loading" ? "Tagging..." : "Tag"}
+        </button>
+      </label>
       <div className="mt-3 rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600">
         {status.state === "idle" ? <p>Review result: idle</p> : null}
         {status.reviewId ? <p>Review ID: {status.reviewId}</p> : null}
         {status.status ? <p>Review status: {status.status}</p> : null}
         {status.error ? <p className="break-words text-rose-700">Review error: {status.error}</p> : null}
+        {status.approveError ? <p className="break-words text-rose-700">Approve error: {status.approveError}</p> : null}
         {status.mergeJobId ? <p>Merge job: {status.mergeJobId}</p> : null}
         {status.mergeError ? <p className="break-words text-rose-700">Merge error: {status.mergeError}</p> : null}
+        {status.tagName ? <p>Version tag: {status.tagName}</p> : null}
+        {status.tagError ? <p className="break-words text-rose-700">Tag error: {status.tagError}</p> : null}
       </div>
     </section>
   );

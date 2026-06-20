@@ -27,6 +27,13 @@ test.afterAll(async () => {
   await Promise.all(documents.map((document) => (
     rm(document.repoPath, { recursive: true, force: true })
   )));
+  await prisma.documentFolder.deleteMany({
+    where: {
+      name: {
+        startsWith: "E2E Folder ",
+      },
+    },
+  });
 
   await prisma.agent.deleteMany({
     where: {
@@ -65,6 +72,13 @@ test("creates a real document and edits its workbench", async ({ page }) => {
   await page.goto("/documents");
 
   const title = `E2E Contract ${Date.now()}`;
+  const folderName = `E2E Folder ${Date.now()}`;
+  await page.getByPlaceholder("Folder name").fill(folderName);
+  await page.getByRole("button", { name: "Create folder" }).click();
+  await expect(page.getByRole("button", { name: new RegExp(folderName) })).toBeVisible();
+  await page.getByRole("button", { name: new RegExp(folderName) }).click();
+  await expect(page.getByText(`Target: ${folderName}`)).toBeVisible();
+
   await page.getByLabel("Title").fill(title);
   await page.getByLabel("Initial Markdown").fill("# Introduction\n\nOriginal content.\n\n# Scope\n\nInitial scope.");
   await page.getByRole("button", { name: /create and open/i }).click();
@@ -82,6 +96,28 @@ test("creates a real document and edits its workbench", async ({ page }) => {
   await page.getByRole("button", { name: /commit checkpoint/i }).click();
 
   await expect(page.getByText("Save: saved_to_workspace")).toBeVisible();
+  await page.getByRole("button", { name: "Request review" }).click();
+  await expect(page.getByText("Review status: open")).toBeVisible();
+  await page.getByRole("button", { name: "Approve review" }).click();
+  await expect(page.getByText("Review status: approved")).toBeVisible();
+  await page.getByRole("button", { name: "Merge review" }).click();
+  await expect(page.getByText(/Merge job:/)).toBeVisible();
+
+  const documentId = /\/documents\/([^/]+)\/workbench$/.exec(page.url())?.[1];
+  expect(documentId).toBeTruthy();
+  await page.goto(`/admin/documents/${documentId}/permissions`);
+  await page.getByLabel("Action").selectOption("edit");
+  await page.getByLabel("Target").selectOption({ label: "Section · Introduction" });
+  await page.getByRole("button", { name: "Create grant" }).click();
+
+  await expect(page.getByText(`${documentId}:sec_1`)).toBeVisible();
+  await page.getByRole("button", { name: "Revoke" }).click();
+  await expect(page.getByText("No permission grants configured for this document.")).toBeVisible();
+
+  await page.goto("/admin/tasks");
+  await expect(page.getByText("preview_build").first()).toBeVisible();
+  await expect(page.getByText("git_merge").first()).toBeVisible();
+  await expect(page.getByText(title).first()).toBeVisible();
 });
 
 test("configures a real agent provider and agent", async ({ page }) => {
@@ -136,6 +172,16 @@ test("manages organizations teams and users", async ({ page }) => {
   await page.getByRole("button", { name: "Create user" }).click();
 
   await expect(page.getByRole("cell", { name: userName })).toBeVisible();
+  await expect(page.getByRole("cell", {
+    name: `${organizationName} · ${teamName} · member`,
+  })).toBeVisible();
+
+  await page.getByRole("button", { name: "Remove" }).click();
+  await expect(page.getByRole("cell", { name: "No team" })).toBeVisible();
+
+  await page.locator('select[name="userId"]').selectOption({ label: `${userName} · ${email}` });
+  await page.locator('select[name="teamId"]').last().selectOption({ label: `${organizationName} · ${teamName}` });
+  await page.getByRole("button", { name: "Assign" }).click();
   await expect(page.getByRole("cell", {
     name: `${organizationName} · ${teamName} · member`,
   })).toBeVisible();

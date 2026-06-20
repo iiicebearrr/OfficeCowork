@@ -27,6 +27,7 @@ export async function POST(request: Request) {
       ownerUserId: userId,
       title: body.title.trim(),
       markdown: body.markdown,
+      folderId: typeof body.folderId === "string" ? body.folderId : null,
     });
 
     return NextResponse.json({

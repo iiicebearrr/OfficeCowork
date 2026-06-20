@@ -97,6 +97,7 @@ describe("POST /api/documents/[documentId]/import", () => {
     });
     expect(mockedEnqueueJob).toHaveBeenCalledWith({
       type: "docx_import",
+      documentId: "doc_1",
       createdByUserId: "dev-user",
       payload: expect.objectContaining({
         importId: "import_1",

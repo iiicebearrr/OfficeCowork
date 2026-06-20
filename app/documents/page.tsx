@@ -1,10 +1,12 @@
 import { DocumentsClient } from "@/components/documents/documents-client";
-import { listDocuments } from "@/src/lib/documents/service";
+import { listDocumentDirectory } from "@/src/lib/documents/folders";
 
 export const dynamic = "force-dynamic";
 
 export default async function DocumentsPage() {
-  const documents = await listDocuments();
+  const directory = await listDocumentDirectory({
+    organizationId: process.env.DEV_ORG_ID ?? "dev-org",
+  });
 
   return (
     <main className="min-h-screen bg-[#f4f6f8] p-8 text-slate-950">
@@ -17,7 +19,7 @@ export default async function DocumentsPage() {
           </p>
         </div>
         <div className="mt-6">
-          <DocumentsClient documents={documents} />
+          <DocumentsClient directory={directory} />
         </div>
       </section>
     </main>

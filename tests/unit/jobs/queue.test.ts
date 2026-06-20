@@ -1,10 +1,11 @@
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import { Prisma } from "@prisma/client";
-import { failJob, succeedJob } from "@/src/lib/jobs/queue";
+import { failJob, listRecentJobs, succeedJob } from "@/src/lib/jobs/queue";
 
 const prismaMock = vi.hoisted(() => ({
   job: {
     update: vi.fn(),
+    findMany: vi.fn(),
   },
 }));
 
@@ -14,6 +15,7 @@ vi.mock("@/src/lib/prisma", () => ({
 
 beforeEach(() => {
   prismaMock.job.update.mockReset();
+  prismaMock.job.findMany.mockReset();
 });
 
 describe("job status persistence", () => {
@@ -57,5 +59,37 @@ describe("job status persistence", () => {
         finishedAt: expect.any(Date),
       },
     });
+  });
+
+  it("lists recent jobs with document titles", async () => {
+    prismaMock.job.findMany.mockResolvedValueOnce([{
+      id: "job_1",
+      type: "preview_build",
+      status: "queued",
+      attempts: 0,
+      payload: { documentId: "doc_1" },
+      result: null,
+      error: null,
+      createdAt: new Date("2026-06-20T00:00:00.000Z"),
+      updatedAt: new Date("2026-06-20T00:01:00.000Z"),
+      startedAt: null,
+      finishedAt: null,
+      document: { title: "Contract" },
+    }]);
+
+    await expect(listRecentJobs()).resolves.toEqual([{
+      id: "job_1",
+      type: "preview_build",
+      status: "queued",
+      attempts: 0,
+      payload: { documentId: "doc_1" },
+      result: null,
+      error: null,
+      documentTitle: "Contract",
+      createdAt: "2026-06-20T00:00:00.000Z",
+      updatedAt: "2026-06-20T00:01:00.000Z",
+      startedAt: null,
+      finishedAt: null,
+    }]);
   });
 });

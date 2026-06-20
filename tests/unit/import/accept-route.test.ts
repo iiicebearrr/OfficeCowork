@@ -10,6 +10,18 @@ vi.mock("@/src/lib/jobs/queue", () => ({
   enqueueJob: vi.fn(async () => ({ id: "job_1" })),
 }));
 
+const fakeDb = vi.hoisted(() => ({
+  prisma: {
+    importSession: {
+      findUnique: vi.fn(async () => ({ documentId: "doc_1" })),
+    },
+  },
+}));
+
+vi.mock("@/src/lib/prisma", () => ({
+  prisma: fakeDb.prisma,
+}));
+
 const mockedEnqueueJob = vi.mocked(enqueueJob);
 
 function acceptRequest(body: unknown) {
@@ -33,6 +45,8 @@ const context = {
 describe("POST /api/imports/[importId]/accept", () => {
   beforeEach(() => {
     mockedEnqueueJob.mockClear();
+    fakeDb.prisma.importSession.findUnique.mockClear();
+    fakeDb.prisma.importSession.findUnique.mockResolvedValue({ documentId: "doc_1" });
   });
 
   it("returns 400 for malformed JSON", async () => {
@@ -78,6 +92,7 @@ describe("POST /api/imports/[importId]/accept", () => {
     await expect(response.json()).resolves.toEqual({ jobId: "job_1" });
     expect(mockedEnqueueJob).toHaveBeenCalledWith({
       type: "docx_compare",
+      documentId: "doc_1",
       createdByUserId: "user_1",
       payload: {
         importId: "import_1",

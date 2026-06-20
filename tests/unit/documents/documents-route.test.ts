@@ -38,6 +38,7 @@ describe("POST /api/documents", () => {
     const response = await POST(request({
       title: " Real Contract ",
       markdown: "# Intro\n\nTerms",
+      folderId: "folder_1",
     }));
 
     expect(response.status).toBe(201);
@@ -53,6 +54,7 @@ describe("POST /api/documents", () => {
       ownerUserId: "user_1",
       title: "Real Contract",
       markdown: "# Intro\n\nTerms",
+      folderId: "folder_1",
     });
   });
 

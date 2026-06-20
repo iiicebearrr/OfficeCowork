@@ -189,3 +189,48 @@ export async function getMergeableReview(
 
   return review;
 }
+
+export async function approveReview(input: {
+  documentId: string;
+  reviewId: string;
+  reviewerUserId: string;
+}) {
+  const documentId = input.documentId.trim();
+  const reviewId = input.reviewId.trim();
+  const reviewerUserId = input.reviewerUserId.trim();
+
+  if (!documentId) {
+    throw new ReviewWorkflowError("documentId is required", 400);
+  }
+
+  if (!reviewId) {
+    throw new ReviewWorkflowError("reviewId is required", 400);
+  }
+
+  if (!reviewerUserId) {
+    throw new ReviewWorkflowError("reviewerUserId is required", 400);
+  }
+
+  const review = await prisma.review.findFirst({
+    where: {
+      id: reviewId,
+      documentId,
+    },
+  });
+
+  if (!review) {
+    throw new ReviewWorkflowError("Review not found", 404);
+  }
+
+  if (review.status === "merged") {
+    throw new ReviewWorkflowError("Merged reviews cannot be approved", 409);
+  }
+
+  return prisma.review.update({
+    where: { id: review.id },
+    data: {
+      status: "approved",
+      reviewerUserId,
+    },
+  });
+}

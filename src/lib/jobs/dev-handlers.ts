@@ -9,6 +9,7 @@ import { readDocxOutline } from "@/src/lib/import/officecli";
 import { buildDocxPreview } from "@/src/lib/preview/docx-preview";
 import { persistPreviewSnapshot } from "@/src/lib/preview/snapshots";
 import type { JobHandler, QueuedJob } from "@/src/lib/jobs/types";
+import { prisma } from "@/src/lib/prisma";
 
 export interface RegisterableJobRunner {
   register<TPayload = unknown>(
@@ -93,13 +94,58 @@ export async function handleGitCheckpointJob(job: QueuedJob) {
 
 export async function handleGitMergeJob(job: QueuedJob) {
   const payload = asRecord(job.payload);
+  const reviewId = requiredString(payload.reviewId);
+
+  if (!reviewId) {
+    throw new Error("git_merge payload requires reviewId");
+  }
+
+  const review = await prisma.review.findUnique({
+    where: { id: reviewId },
+    include: {
+      branch: true,
+      document: true,
+    },
+  });
+
+  if (!review) {
+    throw new Error(`Review ${reviewId} not found`);
+  }
+
+  if (review.status !== "approved") {
+    throw new Error(`Review ${reviewId} must be approved before merge`);
+  }
+
+  const repo = new DocumentRepo(review.document.repoPath);
+  await repo.checkout("main");
+  await repo.merge(review.branch.name);
+  const headCommit = await repo.headCommit();
+
+  await prisma.$transaction([
+    prisma.branch.update({
+      where: { id: review.branchId },
+      data: {
+        status: "merged",
+        headCommit,
+      },
+    }),
+    prisma.review.update({
+      where: { id: review.id },
+      data: {
+        status: "merged",
+        mergedAt: new Date(),
+      },
+    }),
+  ]);
 
   return {
     ok: true,
     type: "git_merge" as const,
     handledBy: "dev-worker",
-    reviewId: optionalString(payload.reviewId),
-    merge: "stubbed",
+    reviewId,
+    documentId: review.documentId,
+    branchId: review.branchId,
+    headCommit,
   };
 }
 

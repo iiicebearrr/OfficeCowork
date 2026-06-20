@@ -216,6 +216,7 @@ describe("document review routes", () => {
     });
     expect(mockedEnqueueJob).toHaveBeenCalledWith({
       type: "preview_build",
+      documentId: "doc_1",
       createdByUserId: "dev-user-reviewer",
       payload: {
         documentId: "doc_1",
@@ -250,6 +251,7 @@ describe("document review routes", () => {
     );
     expect(mockedEnqueueJob).toHaveBeenCalledWith({
       type: "preview_build",
+      documentId: "doc_1",
       createdByUserId: "dev-user-reviewer",
       payload: {
         documentId: "doc_1",
@@ -340,6 +342,7 @@ describe("document review routes", () => {
     });
     expect(mockedEnqueueJob).toHaveBeenCalledWith({
       type: "preview_build",
+      documentId: "doc_1",
       createdByUserId: "dev-user-reviewer",
       payload: {
         documentId: "doc_1",
@@ -476,6 +479,7 @@ describe("document review routes", () => {
     });
     expect(mockedEnqueueJob).toHaveBeenCalledWith({
       type: "git_merge",
+      documentId: "doc_1",
       createdByUserId: "dev-user-reviewer",
       payload: {
         reviewId: "review_approved",

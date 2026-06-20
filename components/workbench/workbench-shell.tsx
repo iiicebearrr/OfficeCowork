@@ -45,9 +45,14 @@ export interface ReviewStatus {
   error?: string;
   reviewId?: string;
   status?: string;
+  approveState: "idle" | "loading" | "success" | "error";
+  approveError?: string;
   mergeState: "idle" | "loading" | "success" | "error";
   mergeError?: string;
   mergeJobId?: string;
+  tagState: "idle" | "loading" | "success" | "error";
+  tagError?: string;
+  tagName?: string;
 }
 
 export interface ImportStatus {
@@ -89,6 +94,15 @@ interface ReviewResponse {
 
 interface MergeResponse {
   mergeJobId?: string;
+}
+
+interface ApproveReviewResponse {
+  reviewId?: string;
+  status?: string;
+}
+
+interface VersionTagResponse {
+  tagName?: string;
 }
 
 interface ImportAcceptResponse {
@@ -178,7 +192,9 @@ export function WorkbenchShell({
   const [agentStatus, setAgentStatus] = useState<AgentStatus>({ state: "idle" });
   const [reviewStatus, setReviewStatus] = useState<ReviewStatus>({
     state: "idle",
+    approveState: "idle",
     mergeState: "idle",
+    tagState: "idle",
   });
   const [importStatus, setImportStatus] = useState<ImportStatus>({ state: "idle" });
 
@@ -241,11 +257,12 @@ export function WorkbenchShell({
       state: current.state === "saving" ? current.state : "current",
       error: undefined,
     }));
-    setReviewStatus((current) => ({
-      ...current,
-      error: undefined,
-      mergeError: undefined,
-    }));
+      setReviewStatus((current) => ({
+        ...current,
+        error: undefined,
+        approveError: undefined,
+        mergeError: undefined,
+      }));
   }, []);
 
   const saveMarkdown = useCallback(async () => {
@@ -387,6 +404,81 @@ export function WorkbenchShell({
     }
   }, [branchId, documentPath, reviewStatus.reviewId]);
 
+  const approveReviewRequest = useCallback(async () => {
+    if (!reviewStatus.reviewId) {
+      setReviewStatus((current) => ({
+        ...current,
+        approveState: "error",
+        approveError: "Request a review before approving it",
+      }));
+      return;
+    }
+
+    setReviewStatus((current) => ({
+      ...current,
+      approveState: "loading",
+      approveError: undefined,
+    }));
+
+    try {
+      const result = await postJson<ApproveReviewResponse>(
+        `/api/documents/${documentPath}/review/${encodeURIComponent(reviewStatus.reviewId)}/approve`,
+        {},
+      );
+
+      setReviewStatus((current) => ({
+        ...current,
+        approveState: "success",
+        status: result.status,
+        approveError: undefined,
+      }));
+    } catch (error) {
+      setReviewStatus((current) => ({
+        ...current,
+        approveState: "error",
+        approveError: errorMessage(error),
+      }));
+    }
+  }, [documentPath, reviewStatus.reviewId]);
+
+  const createTag = useCallback(async (tagName: string) => {
+    const trimmedTagName = tagName.trim();
+    if (!trimmedTagName) {
+      setReviewStatus((current) => ({
+        ...current,
+        tagState: "error",
+        tagError: "Tag name is required",
+      }));
+      return;
+    }
+
+    setReviewStatus((current) => ({
+      ...current,
+      tagState: "loading",
+      tagError: undefined,
+    }));
+
+    try {
+      const result = await postJson<VersionTagResponse>(
+        `/api/documents/${documentPath}/tags`,
+        { tagName: trimmedTagName },
+      );
+
+      setReviewStatus((current) => ({
+        ...current,
+        tagState: "success",
+        tagName: result.tagName ?? trimmedTagName,
+        tagError: undefined,
+      }));
+    } catch (error) {
+      setReviewStatus((current) => ({
+        ...current,
+        tagState: "error",
+        tagError: errorMessage(error),
+      }));
+    }
+  }, [documentPath]);
+
   const acceptImport = useCallback(async () => {
     if (!importStatus.importId) {
       setImportStatus({
@@ -520,6 +612,8 @@ export function WorkbenchShell({
           <div className="hidden min-h-0 grid-cols-1 overflow-auto border-t border-[#dde3ea] lg:grid lg:grid-cols-3">
             <AgentPanel onRunAgent={runAgentDiff} status={agentStatus} />
             <ReviewPanel
+              onCreateTag={createTag}
+              onApproveReview={approveReviewRequest}
               onMergeReview={mergeReview}
               onRequestReview={requestReview}
               status={reviewStatus}

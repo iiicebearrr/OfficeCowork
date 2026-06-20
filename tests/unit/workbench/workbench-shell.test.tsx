@@ -252,7 +252,7 @@ describe("WorkbenchShell", () => {
     });
   });
 
-  it("requests review and sends the returned review id when merging", async () => {
+  it("requests review, approves it, and sends the returned review id when merging", async () => {
     const { calls } = mockWorkbenchFetch((url) => {
       if (url === "/api/locks") {
         return lockResponse();
@@ -262,8 +262,12 @@ describe("WorkbenchShell", () => {
         return jsonResponse({ reviewId: "review_1", status: "open" });
       }
 
+      if (url === "/api/documents/doc_1/review/review_1/approve") {
+        return jsonResponse({ reviewId: "review_1", status: "approved" });
+      }
+
       if (url === "/api/documents/doc_1/merge") {
-        return jsonResponse({ error: "approval_required" }, 409);
+        return jsonResponse({ mergeJobId: "job_merge_1" });
       }
 
       return jsonResponse({ error: `Unexpected request to ${url}` }, 500);
@@ -276,9 +280,12 @@ describe("WorkbenchShell", () => {
     await waitFor(() => expect(screen.getByText("Review ID: review_1")).toBeInTheDocument());
     expect(screen.getByText("Review status: open")).toBeInTheDocument();
 
+    fireEvent.click(screen.getByRole("button", { name: /approve review/i }));
+    await waitFor(() => expect(screen.getByText("Review status: approved")).toBeInTheDocument());
+
     fireEvent.click(screen.getByRole("button", { name: /merge review/i }));
 
-    await waitFor(() => expect(screen.getByText("Merge error: approval_required")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText("Merge job: job_merge_1")).toBeInTheDocument());
 
     const mergeCall = calls.find((call) => call.url === "/api/documents/doc_1/merge");
     expect(mergeCall).toBeDefined();

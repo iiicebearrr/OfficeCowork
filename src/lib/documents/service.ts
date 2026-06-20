@@ -21,6 +21,7 @@ export interface CreateDocumentFromMarkdownInput {
   ownerUserId: string;
   title: string;
   markdown: string;
+  folderId?: string | null;
 }
 
 export interface WorkbenchSection {
@@ -93,6 +94,7 @@ export async function createDocumentFromMarkdown(input: CreateDocumentFromMarkdo
   const title = input.title.trim();
   const organizationId = input.organizationId.trim();
   const ownerUserId = input.ownerUserId.trim();
+  const folderId = input.folderId?.trim() || null;
 
   if (!title) {
     throw new DocumentServiceError("title is required", 400);
@@ -142,6 +144,7 @@ export async function createDocumentFromMarkdown(input: CreateDocumentFromMarkdo
         data: {
           id: documentId,
           organizationId,
+          folderId,
           title,
           repoPath,
           createdByUserId: ownerUserId,
