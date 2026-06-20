@@ -1,9 +1,19 @@
 import type { Metadata } from "next";
 import "./globals.css";
 
+import { Toaster } from "@/components/ui/sonner";
+import { TooltipProvider } from "@/components/ui/tooltip";
+import { getUiCopy } from "@/src/lib/ui/i18n";
+import { Geist } from "next/font/google";
+import { cn } from "@/lib/utils";
+
+const geist = Geist({subsets:['latin'],variable:'--font-sans'});
+
+const copy = getUiCopy();
+
 export const metadata: Metadata = {
-  title: "OfficeCowork",
-  description: "Office document collaboration MVP",
+  title: copy.meta.title,
+  description: copy.meta.description,
 };
 
 export default function RootLayout({
@@ -12,8 +22,13 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en">
-      <body>{children}</body>
+    <html lang={copy.locale} className={cn("font-sans", geist.variable)}>
+      <body className="min-h-dvh bg-background text-foreground antialiased">
+        <TooltipProvider>
+          {children}
+          <Toaster richColors />
+        </TooltipProvider>
+      </body>
     </html>
   );
 }
