@@ -4,11 +4,11 @@ import {
   SaveSectionMarkdownError,
   saveSectionMarkdown,
 } from "@/src/lib/content/autosave";
-import { optionalTrimmedString, readJsonObject } from "@/src/lib/http/json";
+import { readJsonObject } from "@/src/lib/http/json";
 import { requestPreviewAfterAutosave } from "@/src/lib/review/branch-workflow";
 
 const validationError = {
-  error: "documentId, sectionId, and markdown are required",
+  error: "documentId, branchId, sectionId, and markdown are required",
 };
 
 function isNonEmptyString(value: unknown): value is string {
@@ -25,17 +25,22 @@ export async function POST(
   if (
     body === null
     || !isNonEmptyString(documentId)
+    || !isNonEmptyString(body.branchId)
     || !isNonEmptyString(body.sectionId)
     || typeof body.markdown !== "string"
   ) {
     return NextResponse.json(validationError, { status: 400 });
   }
 
+  if (body.branchId.trim() === "main") {
+    return NextResponse.json({ error: "branchId must target a non-main branch" }, { status: 400 });
+  }
+
   let saved;
   try {
     saved = await saveSectionMarkdown({
       documentId: documentId.trim(),
-      branchId: optionalTrimmedString(body.branchId),
+      branchId: body.branchId.trim(),
       sectionId: body.sectionId.trim(),
       markdown: body.markdown,
     });
@@ -57,5 +62,6 @@ export async function POST(
   return NextResponse.json({
     saveState: "saved_to_workspace",
     previewJobId: job.id,
+    checkpointCommit: saved.checkpointCommit,
   });
 }

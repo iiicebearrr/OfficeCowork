@@ -21,6 +21,10 @@ export interface ReviewRepository {
     documentId: string;
     branchId: string;
   }): Promise<ReviewRecord | null>;
+  findReviewForDocument(input: {
+    documentId: string;
+    reviewId: string;
+  }): Promise<ReviewRecord | null>;
   createReview(input: {
     documentId: string;
     branchId: string;
@@ -29,7 +33,7 @@ export interface ReviewRepository {
 }
 
 export class ReviewWorkflowError extends Error {
-  constructor(message: string, readonly status: 400 | 404, options?: ErrorOptions) {
+  constructor(message: string, readonly status: 400 | 404 | 409, options?: ErrorOptions) {
     super(message, options);
     this.name = "ReviewWorkflowError";
   }
@@ -82,6 +86,15 @@ export class PrismaReviewRepository implements ReviewRepository {
         status: "open",
       },
       orderBy: { createdAt: "asc" },
+    });
+  }
+
+  async findReviewForDocument(input: { documentId: string; reviewId: string }) {
+    return prisma.review.findFirst({
+      where: {
+        id: input.reviewId,
+        documentId: input.documentId,
+      },
     });
   }
 
@@ -141,4 +154,38 @@ export async function getOrCreateOpenReview(
     branchId: branch.id,
     requestedByUserId: input.requestedByUserId,
   });
+}
+
+export async function getMergeableReview(
+  input: {
+    documentId: string;
+    reviewId: string;
+  },
+  repository: ReviewRepository = prismaReviewRepository,
+) {
+  const documentId = input.documentId.trim();
+  const reviewId = input.reviewId.trim();
+
+  if (!documentId) {
+    throw new ReviewWorkflowError("documentId is required", 400);
+  }
+
+  if (!reviewId) {
+    throw new ReviewWorkflowError("reviewId is required", 400);
+  }
+
+  const review = await repository.findReviewForDocument({
+    documentId,
+    reviewId,
+  });
+
+  if (!review) {
+    throw new ReviewWorkflowError("Review not found", 404);
+  }
+
+  if (review.status !== "approved") {
+    throw new ReviewWorkflowError("Review must be approved before merge", 409);
+  }
+
+  return review;
 }

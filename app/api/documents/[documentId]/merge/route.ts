@@ -1,8 +1,8 @@
 import { NextResponse } from "next/server";
 import { getDevUserId } from "@/src/lib/auth/dev-session";
-import { optionalTrimmedString, readJsonObject } from "@/src/lib/http/json";
+import { readJsonObject } from "@/src/lib/http/json";
 import { requestReviewMerge } from "@/src/lib/review/branch-workflow";
-import { getOrCreateOpenReview, ReviewWorkflowError } from "@/src/lib/review/reviews";
+import { getMergeableReview, ReviewWorkflowError } from "@/src/lib/review/reviews";
 
 function isNonEmptyString(value: unknown): value is string {
   return typeof value === "string" && value.trim().length > 0;
@@ -19,13 +19,16 @@ export async function POST(
     return NextResponse.json({ error: "documentId is required" }, { status: 400 });
   }
 
-  const userId = await getDevUserId();
   let review;
+
+  if (body === null || !isNonEmptyString(body.reviewId)) {
+    return NextResponse.json({ error: "reviewId is required" }, { status: 400 });
+  }
+
   try {
-    review = await getOrCreateOpenReview({
+    review = await getMergeableReview({
       documentId: documentId.trim(),
-      branchId: body ? optionalTrimmedString(body.branchId) : undefined,
-      requestedByUserId: userId,
+      reviewId: body.reviewId.trim(),
     });
   } catch (error) {
     if (error instanceof ReviewWorkflowError) {
@@ -34,6 +37,7 @@ export async function POST(
     throw error;
   }
 
+  const userId = await getDevUserId();
   const job = await requestReviewMerge({
     reviewId: review.id,
     userId,

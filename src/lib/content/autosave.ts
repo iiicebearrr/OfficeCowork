@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
+import simpleGit from "simple-git";
 import { documentManifestSchema } from "@/src/lib/domain/schemas";
 import { documentRepoPath, manifestPath, sectionPath } from "@/src/lib/content/paths";
 import { findSection } from "@/src/lib/content/manifest";
@@ -24,44 +25,61 @@ export interface SaveSectionMarkdownResult {
   branchId: string;
   sectionId: string;
   filename: string;
+  checkpointCommit: string;
 }
 
 const defaultBranchId = "main";
+const repoSaveQueues = new Map<string, Promise<void>>();
 
 export async function saveSectionMarkdown(
   input: SaveSectionMarkdownInput,
 ): Promise<SaveSectionMarkdownResult> {
   const documentId = input.documentId.trim();
-  const branchId = input.branchId?.trim() || defaultBranchId;
+  const branchId = input.branchId?.trim();
   const sectionId = input.sectionId.trim();
   const repoPath = documentRepoPath(documentId);
   const repo = new DocumentRepo(repoPath);
 
-  try {
-    await repo.checkout(branchId);
-  } catch (error) {
-    throw new SaveSectionMarkdownError("Document branch not found", 404, {
-      cause: error,
-    });
+  if (!branchId) {
+    throw new SaveSectionMarkdownError(
+      "documentId, branchId, sectionId, and markdown are required",
+      400,
+    );
   }
 
-  const manifest = await readManifest(repoPath);
-  const section = findSection(manifest, sectionId);
-
-  if (!section) {
-    throw new SaveSectionMarkdownError("Section not found", 404);
+  if (branchId === defaultBranchId) {
+    throw new SaveSectionMarkdownError("branchId must target a non-main branch", 400);
   }
 
-  sectionPath(repoPath, section.filename);
+  return serializeRepoSave(repoPath, async () => {
+    try {
+      await repo.checkout(branchId);
+    } catch (error) {
+      throw new SaveSectionMarkdownError("Document branch not found", 404, {
+        cause: error,
+      });
+    }
 
-  await repo.writeFile(path.join("sections", section.filename), input.markdown);
+    const manifest = await readManifest(repoPath);
+    const section = findSection(manifest, sectionId);
 
-  return {
-    documentId,
-    branchId,
-    sectionId,
-    filename: section.filename,
-  };
+    if (!section) {
+      throw new SaveSectionMarkdownError("Section not found", 404);
+    }
+
+    sectionPath(repoPath, section.filename);
+
+    await repo.writeFile(path.join("sections", section.filename), input.markdown);
+    const checkpointCommit = await commitAutosave(repo, repoPath, sectionId);
+
+    return {
+      documentId,
+      branchId,
+      sectionId,
+      filename: section.filename,
+      checkpointCommit,
+    };
+  });
 }
 
 async function readManifest(repoPath: string) {
@@ -89,4 +107,43 @@ async function readManifest(repoPath: string) {
 
 function isNodeError(error: unknown): error is NodeJS.ErrnoException {
   return error instanceof Error && "code" in error;
+}
+
+function serializeRepoSave<T>(repoPath: string, operation: () => Promise<T>) {
+  const previous = repoSaveQueues.get(repoPath) ?? Promise.resolve();
+  const run = previous.then(operation, operation);
+  const tail = run.then(
+    () => undefined,
+    () => undefined,
+  );
+
+  repoSaveQueues.set(repoPath, tail);
+
+  return run.finally(() => {
+    if (repoSaveQueues.get(repoPath) === tail) {
+      repoSaveQueues.delete(repoPath);
+    }
+  });
+}
+
+async function commitAutosave(repo: DocumentRepo, repoPath: string, sectionId: string) {
+  try {
+    const commit = await repo.commit(`Autosave section ${sectionId}`);
+    return commit || currentHeadCommit(repoPath);
+  } catch (error) {
+    if (!isEmptyCommitError(error)) {
+      throw error;
+    }
+
+    return currentHeadCommit(repoPath);
+  }
+}
+
+async function currentHeadCommit(repoPath: string) {
+  return (await simpleGit(repoPath).raw(["rev-parse", "HEAD"])).trim();
+}
+
+function isEmptyCommitError(error: unknown) {
+  const message = error instanceof Error ? error.message : String(error);
+  return /nothing to commit|no changes added to commit|working tree clean/i.test(message);
 }
