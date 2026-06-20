@@ -1,7 +1,14 @@
+export type SectionChange =
+  | { sectionId: string; status: "added" }
+  | { sectionId: string; status: "deleted" }
+  | { sectionId: string; status: "modified" };
+
+type InternalSectionChange = SectionChange | { sectionId: string; status: "unchanged" };
+
 export function classifySectionChanges(input: {
   base: Array<{ sectionId: string; markdown: string }>;
   head: Array<{ sectionId: string; markdown: string }>;
-}) {
+}): SectionChange[] {
   const baseById = new Map(input.base.map((section) => [section.sectionId, section]));
   const headById = new Map(input.head.map((section) => [section.sectionId, section]));
   const ids = [...new Set([...baseById.keys(), ...headById.keys()])].sort();
@@ -15,5 +22,9 @@ export function classifySectionChanges(input: {
       if (base && head && base.markdown !== head.markdown) return { sectionId, status: "modified" as const };
       return { sectionId, status: "unchanged" as const };
     })
-    .filter((change) => change.status !== "unchanged");
+    .filter(isChangedSection);
+}
+
+function isChangedSection(change: InternalSectionChange): change is SectionChange {
+  return change.status !== "unchanged";
 }

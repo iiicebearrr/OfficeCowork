@@ -1,9 +1,84 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { headers } from "next/headers";
 import { POST as autosave } from "@/app/api/documents/[documentId]/autosave/route";
 import { POST as merge } from "@/app/api/documents/[documentId]/merge/route";
 import { POST as review } from "@/app/api/documents/[documentId]/review/route";
+import { createInitialManifest } from "@/src/lib/content/manifest";
+import { documentRepoPath } from "@/src/lib/content/paths";
+import { DocumentRepo } from "@/src/lib/git/document-repo";
 import { enqueueJob } from "@/src/lib/jobs/queue";
+
+const fakeDb = vi.hoisted(() => {
+  const branches = [
+    { id: "branch_repo_1", documentId: "doc_1", name: "draft", status: "active" },
+  ];
+  const reviews: Array<{
+    id: string;
+    documentId: string;
+    branchId: string;
+    requestedByUserId: string;
+    status: string;
+  }> = [];
+
+  return {
+    reviews,
+    reset() {
+      reviews.length = 0;
+    },
+    prisma: {
+      branch: {
+        findFirst: vi.fn(async ({ where }: {
+          where: {
+            documentId?: string;
+            OR?: Array<{ id?: string } | { name?: string }>;
+          };
+        }) => {
+          return branches.find((branch) => {
+            if (where.documentId !== undefined && branch.documentId !== where.documentId) {
+              return false;
+            }
+
+            if (!where.OR) {
+              return branch.name === "draft";
+            }
+
+            return where.OR.some((candidate) =>
+              ("id" in candidate && candidate.id === branch.id)
+              || ("name" in candidate && candidate.name === branch.name),
+            );
+          }) ?? null;
+        }),
+      },
+      review: {
+        findFirst: vi.fn(async ({ where }: {
+          where: { documentId: string; branchId: string; status: string };
+        }) => {
+          return reviews.find((reviewRecord) =>
+            reviewRecord.documentId === where.documentId
+            && reviewRecord.branchId === where.branchId
+            && reviewRecord.status === where.status,
+          ) ?? null;
+        }),
+        create: vi.fn(async ({ data }: {
+          data: { documentId: string; branchId: string; requestedByUserId: string };
+        }) => {
+          const reviewRecord = {
+            id: `review_${reviews.length + 1}`,
+            documentId: data.documentId,
+            branchId: data.branchId,
+            requestedByUserId: data.requestedByUserId,
+            status: "open",
+          };
+          reviews.push(reviewRecord);
+          return reviewRecord;
+        }),
+      },
+    },
+  };
+});
 
 vi.mock("next/headers", () => ({
   headers: vi.fn(),
@@ -13,8 +88,14 @@ vi.mock("@/src/lib/jobs/queue", () => ({
   enqueueJob: vi.fn(),
 }));
 
+vi.mock("@/src/lib/prisma", () => ({
+  prisma: fakeDb.prisma,
+}));
+
 const mockedHeaders = vi.mocked(headers);
 const mockedEnqueueJob = vi.mocked(enqueueJob);
+let tempRoot: string;
+let originalContentRoot: string | undefined;
 
 function request(body: unknown) {
   return new Request("http://localhost/api/documents/doc_1", {
@@ -23,11 +104,43 @@ function request(body: unknown) {
   });
 }
 
+function rawRequest(body: string) {
+  return new Request("http://localhost/api/documents/doc_1", {
+    method: "POST",
+    body,
+  });
+}
+
 function documentParams(documentId = "doc_1") {
   return { params: Promise.resolve({ documentId }) };
 }
 
-beforeEach(() => {
+async function createDocumentWorkspace() {
+  const repoPath = documentRepoPath("doc_1");
+  const repo = new DocumentRepo(repoPath);
+  const manifest = createInitialManifest({
+    documentId: "doc_1",
+    title: "Policy",
+    sections: [
+      { id: "sec_1", title: "Intro", level: 1, markdown: "# Intro\n" },
+    ],
+  });
+
+  await repo.init();
+  await repo.writeFile("document.json", JSON.stringify(manifest, null, 2));
+  await repo.writeFile("sections/0001-intro.md", "# Intro\n");
+  await repo.commit("Initial import");
+  await repo.createBranch("draft");
+  await repo.checkout("main");
+
+  return { repoPath };
+}
+
+beforeEach(async () => {
+  originalContentRoot = process.env.CONTENT_ROOT;
+  tempRoot = await mkdtemp(path.join(os.tmpdir(), "officecowork-routes-"));
+  process.env.CONTENT_ROOT = tempRoot;
+  fakeDb.reset();
   mockedHeaders.mockResolvedValue({
     get: (name: string) => (
       name.toLowerCase() === "x-officecowork-user-id" ? "dev-user-reviewer" : null
@@ -36,11 +149,22 @@ beforeEach(() => {
   mockedEnqueueJob.mockReset();
 });
 
+afterEach(async () => {
+  if (originalContentRoot === undefined) {
+    delete process.env.CONTENT_ROOT;
+  } else {
+    process.env.CONTENT_ROOT = originalContentRoot;
+  }
+  await rm(tempRoot, { recursive: true, force: true });
+});
+
 describe("document review routes", () => {
   it("autosaves a document section and enqueues a preview build", async () => {
+    const { repoPath } = await createDocumentWorkspace();
     mockedEnqueueJob.mockResolvedValueOnce({ id: "job_preview_1" } as Awaited<ReturnType<typeof enqueueJob>>);
 
     const response = await autosave(request({
+      branchId: "draft",
       sectionId: "sec_1",
       markdown: "# Updated",
     }), documentParams());
@@ -55,10 +179,39 @@ describe("document review routes", () => {
       createdByUserId: "dev-user-reviewer",
       payload: {
         documentId: "doc_1",
+        branchId: "draft",
         reason: "autosave",
         sectionId: "sec_1",
       },
     });
+    await expect(readFile(path.join(repoPath, "sections", "0001-intro.md"), "utf8")).resolves.toBe(
+      "# Updated",
+    );
+  });
+
+  it("defaults autosave to the main branch when no branch id is supplied", async () => {
+    const { repoPath } = await createDocumentWorkspace();
+    mockedEnqueueJob.mockResolvedValueOnce({ id: "job_preview_1" } as Awaited<ReturnType<typeof enqueueJob>>);
+
+    const response = await autosave(request({
+      sectionId: "sec_1",
+      markdown: "# Main update",
+    }), documentParams());
+
+    expect(response.status).toBe(200);
+    expect(mockedEnqueueJob).toHaveBeenCalledWith({
+      type: "preview_build",
+      createdByUserId: "dev-user-reviewer",
+      payload: {
+        documentId: "doc_1",
+        branchId: "main",
+        reason: "autosave",
+        sectionId: "sec_1",
+      },
+    });
+    await expect(readFile(path.join(repoPath, "sections", "0001-intro.md"), "utf8")).resolves.toBe(
+      "# Main update",
+    );
   });
 
   it.each([
@@ -75,13 +228,41 @@ describe("document review routes", () => {
     expect(mockedEnqueueJob).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ["null", request(null)],
+    ["malformed", rawRequest("{")],
+  ])("rejects %s autosave JSON input", async (_label, invalidRequest) => {
+    const response = await autosave(invalidRequest, documentParams());
+
+    expect(response.status).toBe(400);
+    await expect(response.json()).resolves.toEqual({
+      error: "documentId, sectionId, and markdown are required",
+    });
+    expect(mockedEnqueueJob).not.toHaveBeenCalled();
+  });
+
+  it("does not claim autosave success when the document manifest is missing", async () => {
+    const response = await autosave(request({
+      branchId: "draft",
+      sectionId: "sec_1",
+      markdown: "# Updated",
+    }), documentParams());
+
+    expect(response.status).toBe(404);
+    await expect(response.json()).resolves.toEqual({
+      error: "Document manifest not found",
+    });
+    expect(mockedEnqueueJob).not.toHaveBeenCalled();
+  });
+
   it("returns an open review for a document", async () => {
-    const response = await review(request({}), documentParams());
+    const response = await review(request({ branchId: "branch_repo_1" }), documentParams());
 
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toEqual({
-      reviewId: "review_doc_1",
+      reviewId: "review_1",
       documentId: "doc_1",
+      branchId: "branch_repo_1",
       requestedByUserId: "dev-user-reviewer",
       status: "open",
     });
@@ -90,7 +271,7 @@ describe("document review routes", () => {
   it("enqueues a document review merge", async () => {
     mockedEnqueueJob.mockResolvedValueOnce({ id: "job_merge_1" } as Awaited<ReturnType<typeof enqueueJob>>);
 
-    const response = await merge(request({}), documentParams());
+    const response = await merge(request({ branchId: "branch_repo_1" }), documentParams());
 
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toEqual({
@@ -100,7 +281,7 @@ describe("document review routes", () => {
       type: "git_merge",
       createdByUserId: "dev-user-reviewer",
       payload: {
-        reviewId: "review_doc_1",
+        reviewId: "review_1",
       },
     });
   });
