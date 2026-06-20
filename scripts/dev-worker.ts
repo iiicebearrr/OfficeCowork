@@ -1,33 +1,35 @@
-import { claimNextJob } from "@/src/lib/jobs/queue";
+import { pathToFileURL } from "node:url";
+import { registerDevWorkerHandlers } from "@/src/lib/jobs/dev-handlers";
 import { createJobRunner } from "@/src/lib/jobs/runner";
+import { runNextJob } from "@/src/lib/jobs/worker";
 
-const runner = createJobRunner();
-
-runner.register("docx_import", async (job) => ({
-  ok: true,
-  handledBy: "dev-worker",
-  type: job.type,
-}));
-
-runner.register("preview_build", async (job) => ({
-  ok: true,
-  handledBy: "dev-worker",
-  type: job.type,
-}));
-
-async function main() {
-  const job = await claimNextJob();
-
-  if (!job) {
-    console.log("No queued jobs");
-    return;
-  }
-
-  const result = await runner.run(job);
-  console.log(JSON.stringify(result));
+export function createDevWorkerRunner() {
+  return registerDevWorkerHandlers(createJobRunner());
 }
 
-main().catch((error) => {
-  console.error(error);
-  process.exitCode = 1;
-});
+const runner = createDevWorkerRunner();
+
+export async function main() {
+  let processed = 0;
+
+  while (true) {
+    const result = await runNextJob(runner);
+
+    if (result.status === "idle") {
+      if (processed === 0) {
+        console.log("No queued jobs");
+      }
+      return;
+    }
+
+    processed += 1;
+    console.log(JSON.stringify(result));
+  }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  main().catch((error) => {
+    console.error(error);
+    process.exitCode = 1;
+  });
+}

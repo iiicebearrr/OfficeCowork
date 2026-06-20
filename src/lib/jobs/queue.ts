@@ -1,4 +1,4 @@
-import type { Prisma } from "@prisma/client";
+import { Prisma } from "@prisma/client";
 import type { JobType } from "@/src/lib/domain/types";
 import { prisma } from "@/src/lib/prisma";
 
@@ -15,6 +15,35 @@ export async function enqueueJob({ type, payload, createdByUserId }: EnqueueJobI
       payload,
       status: "queued",
       createdByUserId,
+    },
+  });
+}
+
+export async function completeJob(
+  jobId: string,
+  result: Prisma.InputJsonValue = {},
+) {
+  return prisma.job.update({
+    where: { id: jobId },
+    data: {
+      status: "succeeded",
+      result,
+      error: null,
+      finishedAt: new Date(),
+    },
+  });
+}
+
+export const succeedJob = completeJob;
+
+export async function failJob(jobId: string, error: unknown) {
+  return prisma.job.update({
+    where: { id: jobId },
+    data: {
+      status: "failed",
+      result: Prisma.JsonNull,
+      error: normalizeJobError(error),
+      finishedAt: new Date(),
     },
   });
 }
@@ -50,4 +79,16 @@ export async function claimNextJob() {
       where: { id: nextJob.id },
     });
   }
+}
+
+function normalizeJobError(error: unknown) {
+  if (error instanceof Error && error.message.trim().length > 0) {
+    return error.message;
+  }
+
+  if (typeof error === "string" && error.trim().length > 0) {
+    return error;
+  }
+
+  return "Unknown job failure";
 }
