@@ -1,8 +1,17 @@
-import { ArrowLeftRight } from "lucide-react";
+"use client";
 
-export function ImportComparePanel() {
+import { ArrowLeftRight } from "lucide-react";
+import type { ImportStatus } from "./workbench-shell";
+
+export function ImportComparePanel({
+  onAcceptImport,
+  status,
+}: {
+  onAcceptImport: () => void;
+  status: ImportStatus;
+}) {
   return (
-    <section className="min-h-0 p-3">
+    <section className="min-h-0 overflow-auto p-3">
       <div className="flex items-center justify-between">
         <h2 className="text-sm font-semibold">Import Compare</h2>
         <ArrowLeftRight className="text-slate-500" size={16} />
@@ -24,9 +33,23 @@ export function ImportComparePanel() {
           <div className="text-lg font-semibold text-rose-700">3</div>
         </div>
       </div>
-      <button className="mt-3 w-full rounded-md bg-blue-600 px-3 py-2 text-xs font-medium text-white hover:bg-blue-700" type="button">
-        View Changes
+      <label className="mt-3 flex items-center gap-2 rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600">
+        <input checked readOnly type="checkbox" />
+        <span className="min-w-0 truncate">Accept 2.1 Term update</span>
+      </label>
+      <button
+        className="mt-3 w-full rounded-md bg-blue-600 px-3 py-2 text-xs font-medium text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:bg-slate-300"
+        disabled={status.state === "loading"}
+        onClick={onAcceptImport}
+        type="button"
+      >
+        {status.state === "loading" ? "Accepting..." : "Accept selected sections"}
       </button>
+      <div className="mt-3 rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600">
+        {status.state === "idle" ? <p>Import result: idle</p> : null}
+        {status.jobId ? <p>Import job: {status.jobId}</p> : null}
+        {status.error ? <p className="break-words text-rose-700">Import error: {status.error}</p> : null}
+      </div>
     </section>
   );
 }

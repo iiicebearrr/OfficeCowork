@@ -1,3 +1,5 @@
+"use client";
+
 import {
   Bold,
   CheckSquare,
@@ -12,6 +14,7 @@ import {
   Table2,
   Undo2,
 } from "lucide-react";
+import type { SaveStatus } from "./workbench-shell";
 
 const tools = [
   ["Undo", Undo2],
@@ -28,19 +31,41 @@ const tools = [
   ["Table", Table2],
 ];
 
-export function MarkdownEditor({ documentId }: { documentId: string }) {
+export function MarkdownEditor({
+  branchId,
+  documentId,
+  markdown,
+  onChange,
+  onSave,
+  saveStatus,
+}: {
+  branchId: string;
+  documentId: string;
+  markdown: string;
+  onChange: (value: string) => void;
+  onSave: () => void;
+  saveStatus: SaveStatus;
+}) {
+  const wordCount = markdown.trim()
+    ? markdown.trim().split(/\s+/).length.toLocaleString()
+    : "0";
+
   return (
     <section className="grid min-h-0 min-w-0 grid-rows-[48px_48px_minmax(0,1fr)_32px] bg-white">
       <div className="flex items-center justify-between border-b border-[#e5eaf0] px-4">
         <div className="min-w-0">
           <h2 className="text-sm font-semibold">Markdown Editor</h2>
-          <p className="text-xs text-slate-500">Editing document {documentId}</p>
+          <p className="truncate text-xs text-slate-500">
+            Editing {documentId} on {branchId}
+          </p>
         </div>
         <button
-          className="hidden rounded-md border border-slate-200 px-3 py-1.5 text-sm text-slate-700 hover:bg-slate-50 sm:inline-flex"
+          className="inline-flex shrink-0 items-center rounded-md border border-slate-200 px-3 py-1.5 text-sm text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-60"
+          disabled={saveStatus.state === "saving"}
+          onClick={onSave}
           type="button"
         >
-          Commit checkpoint
+          {saveStatus.state === "saving" ? "Saving..." : "Commit checkpoint"}
         </button>
       </div>
       <div className="flex min-w-0 items-center gap-1 overflow-x-auto border-b border-[#e5eaf0] px-3 text-slate-600">
@@ -65,27 +90,26 @@ export function MarkdownEditor({ documentId }: { documentId: string }) {
         <textarea
           aria-label="Markdown section editor"
           className="min-h-0 min-w-0 resize-none overflow-auto bg-white p-4 font-mono text-sm leading-7 text-slate-950 outline-none"
-          defaultValue={`## 2. Agreement
-
-### 2.1 Term
-
-This Agreement shall commence on the **Effective Date** and shall continue for an initial term of **twelve (12) months** (the "**Initial Term**"), unless earlier terminated in accordance with Section 2.3.
-
-The term may be extended for successive renewal periods of **twelve (12) months** each, upon mutual written agreement of the parties.
-
-> Renewal is not automatic and is subject to mutual agreement and applicable pricing.
-
-### 2.2 Renewal
-
-Either party may request renewal no later than **thirty (30) days** prior to the end of the then-current term.
-`}
+          onChange={(event) => onChange(event.target.value)}
+          value={markdown}
         />
       </div>
-      <footer className="flex items-center justify-between border-t border-[#e5eaf0] px-4 text-xs text-slate-500">
-        <span>Ln 53, Col 1</span>
-        <span>1,842 words</span>
-        <span>UTF-8</span>
-        <span>Markdown</span>
+      <footer className="flex min-w-0 items-center justify-between gap-3 border-t border-[#e5eaf0] px-4 text-xs text-slate-500">
+        <span className="shrink-0">Ln 53, Col 1</span>
+        <span className="hidden shrink-0 sm:inline">{wordCount} words</span>
+        <span className="flex min-w-0 flex-1 items-center justify-center gap-2 overflow-hidden text-slate-600">
+          <span className="truncate">
+            {saveStatus.previewJobId ? `Preview job: ${saveStatus.previewJobId}` : "Preview job: pending"}
+          </span>
+          {saveStatus.checkpointCommit ? (
+            <span className="hidden shrink-0 sm:inline">Checkpoint: {saveStatus.checkpointCommit}</span>
+          ) : null}
+          {saveStatus.error ? (
+            <span className="truncate text-rose-700">Save error: {saveStatus.error}</span>
+          ) : null}
+        </span>
+        <span className="hidden shrink-0 md:inline">UTF-8</span>
+        <span className="shrink-0">Markdown</span>
       </footer>
     </section>
   );
