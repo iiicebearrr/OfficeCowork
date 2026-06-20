@@ -7,6 +7,7 @@ const fakeDb = vi.hoisted(() => {
       findFirst: vi.fn(),
       create: vi.fn(),
       update: vi.fn(),
+      updateMany: vi.fn(),
     },
   };
 
@@ -18,6 +19,7 @@ const fakeDb = vi.hoisted(() => {
       prisma.sectionLock.findFirst.mockReset();
       prisma.sectionLock.create.mockReset();
       prisma.sectionLock.update.mockReset();
+      prisma.sectionLock.updateMany.mockReset();
     },
   };
 });
@@ -92,10 +94,15 @@ describe("acquireSectionLock", () => {
 
     expect(fakeDb.prisma.sectionLock.findFirst).toHaveBeenCalledWith({
       where: {
-        documentId: "doc_1",
-        branchId: "branch_1",
-        sectionId: "sec_1",
-        status: "active",
+        OR: [
+          { activeKey: "doc_1:branch_1:sec_1" },
+          {
+            documentId: "doc_1",
+            branchId: "branch_1",
+            sectionId: "sec_1",
+            status: "active",
+          },
+        ],
       },
       orderBy: { updatedAt: "desc" },
     });
@@ -106,6 +113,7 @@ describe("acquireSectionLock", () => {
         sectionId: "sec_1",
         userId: "u1",
         status: "active",
+        activeKey: "doc_1:branch_1:sec_1",
         expiresAt: renewedExpiry,
         lastHeartbeatAt: now,
       },
@@ -142,6 +150,7 @@ describe("acquireSectionLock", () => {
       data: {
         userId: "u1",
         status: "active",
+        activeKey: "doc_1:branch_1:sec_1",
         expiresAt: renewedExpiry,
         lastHeartbeatAt: now,
       },
@@ -164,6 +173,28 @@ describe("acquireSectionLock", () => {
 
     expect(fakeDb.prisma.sectionLock.create).not.toHaveBeenCalled();
     expect(fakeDb.prisma.sectionLock.update).not.toHaveBeenCalled();
+    expect(fakeDb.prisma.sectionLock.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("reports a conflict when a concurrent create wins the active lock key", async () => {
+    fakeDb.prisma.sectionLock.findFirst
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce(lockRecord({
+        userId: "u1",
+        expiresAt: activeExpiry,
+      }));
+    fakeDb.prisma.sectionLock.create.mockRejectedValue({
+      code: "P2002",
+      meta: { target: ["activeKey"] },
+    });
+
+    await expect(acquireSectionLock({
+      documentId: "doc_1",
+      branchId: "branch_1",
+      sectionId: "sec_1",
+      userId: "u2",
+      now,
+    })).rejects.toBeInstanceOf(SectionLockConflictError);
   });
 
   it("replaces an expired lock with the requesting user", async () => {
@@ -171,10 +202,10 @@ describe("acquireSectionLock", () => {
       userId: "u1",
       expiresAt: expiredAt,
     }));
-    fakeDb.prisma.sectionLock.update.mockImplementation(async ({ data }) => lockRecord({
-      userId: data.userId,
-      expiresAt: data.expiresAt,
-      lastHeartbeatAt: data.lastHeartbeatAt,
+    fakeDb.prisma.sectionLock.updateMany.mockResolvedValue({ count: 1 });
+    fakeDb.prisma.sectionLock.create.mockImplementation(async ({ data }) => ({
+      id: "lock_2",
+      ...data,
     }));
 
     await expect(acquireSectionLock({
@@ -185,18 +216,32 @@ describe("acquireSectionLock", () => {
       now,
     })).resolves.toMatchObject({
       lock: {
-        id: "lock_1",
+        id: "lock_2",
         userId: "u2",
         expiresAt: "2026-06-20T12:00:45.000Z",
       },
       outcome: "replaced_expired",
     });
 
-    expect(fakeDb.prisma.sectionLock.update).toHaveBeenCalledWith({
-      where: { id: "lock_1" },
+    expect(fakeDb.prisma.sectionLock.updateMany).toHaveBeenCalledWith({
+      where: {
+        id: "lock_1",
+        status: "active",
+        expiresAt: { lte: now },
+      },
       data: {
+        status: "expired",
+        activeKey: null,
+      },
+    });
+    expect(fakeDb.prisma.sectionLock.create).toHaveBeenCalledWith({
+      data: {
+        documentId: "doc_1",
+        branchId: "branch_1",
+        sectionId: "sec_1",
         userId: "u2",
         status: "active",
+        activeKey: "doc_1:branch_1:sec_1",
         expiresAt: renewedExpiry,
         lastHeartbeatAt: now,
       },

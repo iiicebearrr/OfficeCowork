@@ -172,6 +172,7 @@ model SectionLock {
   userId          String
   user            User     @relation("SectionLockUser", fields: [userId], references: [id], onDelete: Cascade)
   status          String   @default("active")
+  activeKey       String?  @unique
   expiresAt       DateTime
   lastHeartbeatAt DateTime @default(now())
   createdAt       DateTime @default(now())
