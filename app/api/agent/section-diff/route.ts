@@ -1,42 +1,106 @@
 import { NextResponse } from "next/server";
+import { ZodError } from "zod";
 
 import { applySectionPatch } from "@/src/lib/agent/patch";
-import { MockAgentProvider } from "@/src/lib/agent/provider";
-import { createMarkdownDiff } from "@/src/lib/agent/section-diff";
+import {
+  canDevUserEditAgentSection,
+  type AgentSectionPermissionChecker,
+} from "@/src/lib/agent/permissions";
+import { type AgentProvider, MockAgentProvider } from "@/src/lib/agent/provider";
+import {
+  parseAgentSectionDiffRequest,
+  type AgentSectionDiffRequest,
+} from "@/src/lib/agent/request";
+import {
+  createMarkdownDiff,
+  validateAgentPatch,
+} from "@/src/lib/agent/section-diff";
+import { getDevUserId } from "@/src/lib/auth/dev-session";
 
-interface SectionDiffRequestBody {
-  instruction: string;
-  selectedText?: string;
-  sectionMarkdown: string;
-  materials: Array<{ filename: string; text: string }>;
+interface SectionDiffRouteDependencies {
+  getUserId?: () => Promise<string>;
+  canEditSection?: AgentSectionPermissionChecker;
+  provider?: AgentProvider;
 }
 
-const invalidSectionDiffRequestBody = {
-  error: "instruction and sectionMarkdown are required",
-};
+const defaultDependencies = {
+  getUserId: getDevUserId,
+  canEditSection: canDevUserEditAgentSection,
+  provider: new MockAgentProvider(),
+} satisfies Required<SectionDiffRouteDependencies>;
 
-export async function POST(request: Request) {
-  const body = parseSectionDiffRequestBody(await readJson(request));
-  if (!body) {
-    return NextResponse.json(invalidSectionDiffRequestBody, { status: 400 });
-  }
+export const POST = createSectionDiffPostHandler();
 
-  const provider = new MockAgentProvider();
-  const patch = await provider.createSectionPatch({
-    instruction: body.instruction,
-    selectedText: body.selectedText,
-    sectionMarkdown: body.sectionMarkdown,
-    materials: body.materials ?? [],
-  });
-  const replacementMarkdown = applySectionPatch({
-    originalMarkdown: body.sectionMarkdown,
-    patch,
-  });
+export function createSectionDiffPostHandler(
+  dependencies: SectionDiffRouteDependencies = {},
+) {
+  const {
+    getUserId,
+    canEditSection,
+    provider,
+  } = { ...defaultDependencies, ...dependencies };
 
-  return NextResponse.json({
-    patch,
-    diff: createMarkdownDiff(body.sectionMarkdown, replacementMarkdown),
-  });
+  return async function postAgentSectionDiff(request: Request) {
+    const rawBody = await readJson(request);
+    const parsed = parseAgentSectionDiffRequest(rawBody);
+
+    if (!parsed.ok) {
+      return NextResponse.json({
+        error: parsed.status === 413
+          ? "agent_section_diff_request_too_large"
+          : "invalid_agent_section_diff_request",
+        message: parsed.message,
+      }, { status: parsed.status });
+    }
+
+    const body = parsed.body;
+    const userId = await getUserId();
+    const allowed = await canEditSection({
+      userId,
+      documentId: body.documentId,
+      sectionId: body.sectionId,
+      branchId: body.branchId,
+    });
+
+    if (!allowed) {
+      return NextResponse.json({
+        error: "agent_section_diff_forbidden",
+        message: "User cannot edit this section",
+      }, { status: 403 });
+    }
+
+    const patchResult = await createProviderPatch(provider, body);
+    if (!patchResult.ok) {
+      return NextResponse.json({
+        error: patchResult.error,
+        message: patchResult.message,
+      }, { status: 502 });
+    }
+
+    const replacementResult = applyPatchSafely(body.sectionMarkdown, patchResult.patch);
+    if (!replacementResult.ok) {
+      return NextResponse.json({
+        error: "agent_patch_failed",
+        message: replacementResult.message,
+      }, { status: 500 });
+    }
+
+    const diffResult = createDiffSafely(
+      body.sectionMarkdown,
+      replacementResult.replacementMarkdown,
+    );
+    if (!diffResult.ok) {
+      return NextResponse.json({
+        error: "agent_diff_failed",
+        message: diffResult.message,
+      }, { status: 500 });
+    }
+
+    return NextResponse.json({
+      patch: patchResult.patch,
+      diff: diffResult.diff,
+    });
+  };
 }
 
 async function readJson(request: Request) {
@@ -47,32 +111,66 @@ async function readJson(request: Request) {
   }
 }
 
-function parseSectionDiffRequestBody(
-  body: unknown,
-): SectionDiffRequestBody | null {
-  if (!body || typeof body !== "object") {
-    return null;
+async function createProviderPatch(
+  provider: AgentProvider,
+  body: AgentSectionDiffRequest,
+) {
+  try {
+    const providerPatch = await provider.createSectionPatch({
+      instruction: body.instruction,
+      selectedText: body.selectedText,
+      sectionMarkdown: body.sectionMarkdown,
+      materials: body.materials,
+    });
+
+    return { ok: true as const, patch: validateAgentPatch(providerPatch) };
+  } catch (error) {
+    if (error instanceof ZodError) {
+      return {
+        ok: false as const,
+        error: "agent_provider_invalid_patch",
+        message: "Agent provider returned an invalid section patch",
+      };
+    }
+
+    return {
+      ok: false as const,
+      error: "agent_provider_failed",
+      message: "Agent provider failed to create a section patch",
+    };
   }
-
-  const candidate = body as Record<string, unknown>;
-
-  if (
-    !isNonEmptyString(candidate.instruction)
-    || !isNonEmptyString(candidate.sectionMarkdown)
-  ) {
-    return null;
-  }
-
-  return {
-    instruction: candidate.instruction,
-    selectedText: typeof candidate.selectedText === "string"
-      ? candidate.selectedText
-      : undefined,
-    sectionMarkdown: candidate.sectionMarkdown,
-    materials: Array.isArray(candidate.materials) ? candidate.materials : [],
-  };
 }
 
-function isNonEmptyString(value: unknown): value is string {
-  return typeof value === "string" && value.trim().length > 0;
+function applyPatchSafely(originalMarkdown: string, patch: unknown) {
+  try {
+    return {
+      ok: true as const,
+      replacementMarkdown: applySectionPatch({
+        originalMarkdown,
+        patch: validateAgentPatch(patch),
+      }),
+    };
+  } catch {
+    return {
+      ok: false as const,
+      message: "Unable to apply agent section patch",
+    };
+  }
+}
+
+function createDiffSafely(
+  originalMarkdown: string,
+  replacementMarkdown: string,
+) {
+  try {
+    return {
+      ok: true as const,
+      diff: createMarkdownDiff(originalMarkdown, replacementMarkdown),
+    };
+  } catch {
+    return {
+      ok: false as const,
+      message: "Unable to create agent section diff",
+    };
+  }
 }

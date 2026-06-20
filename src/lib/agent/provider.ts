@@ -15,7 +15,20 @@ export class MockAgentProvider implements AgentProvider {
   async createSectionPatch(request: AgentProviderRequest): Promise<SectionPatch> {
     return {
       type: "replace_section",
-      replacementMarkdown: `${request.sectionMarkdown.trim()}\n\n> Agent note: ${request.instruction}\n`,
+      replacementMarkdown:
+        `${request.sectionMarkdown}${agentNoteSeparator(request.sectionMarkdown)}> Agent note: ${request.instruction}\n`,
     };
   }
+}
+
+function agentNoteSeparator(sectionMarkdown: string) {
+  if (sectionMarkdown.endsWith("\n\n")) {
+    return "";
+  }
+
+  if (sectionMarkdown.endsWith("\n")) {
+    return "\n";
+  }
+
+  return "\n\n";
 }
