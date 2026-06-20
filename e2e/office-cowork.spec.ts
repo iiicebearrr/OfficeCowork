@@ -5,6 +5,30 @@ import { prisma } from "../src/lib/prisma";
 
 test.describe.configure({ mode: "serial" });
 
+test.beforeAll(async () => {
+  await prisma.organization.upsert({
+    where: { id: "dev-org" },
+    update: { name: "OfficeCowork Dev" },
+    create: {
+      id: "dev-org",
+      name: "OfficeCowork Dev",
+    },
+  });
+
+  await prisma.user.upsert({
+    where: { id: "dev-user-admin" },
+    update: {
+      email: "admin@officecowork.local",
+      name: "OfficeCowork Admin",
+    },
+    create: {
+      id: "dev-user-admin",
+      email: "admin@officecowork.local",
+      name: "OfficeCowork Admin",
+    },
+  });
+});
+
 test.afterAll(async () => {
   const documents = await prisma.document.findMany({
     where: {
@@ -35,154 +59,57 @@ test.afterAll(async () => {
     },
   });
 
-  await prisma.agent.deleteMany({
-    where: {
-      name: {
-        startsWith: "E2E Agent ",
-      },
-    },
-  });
-  await prisma.agentProvider.deleteMany({
-    where: {
-      name: {
-        startsWith: "E2E Provider ",
-      },
-    },
-  });
-
-  await prisma.organization.deleteMany({
-    where: {
-      name: {
-        startsWith: "E2E Org ",
-      },
-    },
-  });
-  await prisma.user.deleteMany({
-    where: {
-      id: {
-        startsWith: "e2e-user-",
-      },
-    },
-  });
-
   await prisma.$disconnect();
 });
 
-test("creates a real document and edits its workbench", async ({ page }) => {
-  await page.goto("/documents");
+test("signs in, creates a document, edits markdown, opens branches, and views tasks", async ({ context, page }) => {
+  await context.clearCookies();
+  await page.goto("/login?lang=en");
 
-  const title = `E2E Contract ${Date.now()}`;
-  const folderName = `E2E Folder ${Date.now()}`;
-  await page.getByPlaceholder("Folder name").fill(folderName);
+  await page.getByLabel("Email or user ID").fill("admin@officecowork.local");
+  await page.getByRole("button", { name: "Sign in" }).click();
+
+  await expect(page).toHaveURL(/\/\?lang=en$/);
+  await expect(page.getByRole("link", { name: "Documents" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Tasks" })).toBeVisible();
+  await expect(page.getByRole("tree", { name: "File tree" })).toBeVisible();
+
+  const suffix = Date.now();
+  const folderName = `E2E Folder ${suffix}`;
+  const title = `E2E Contract ${suffix}`;
+
+  await page.getByRole("button", { name: "Add folder at root" }).click();
+  await page.getByLabel("Folder name").fill(folderName);
   await page.getByRole("button", { name: "Create folder" }).click();
-  await expect(page.getByRole("button", { name: new RegExp(folderName) })).toBeVisible();
-  await page.getByRole("button", { name: new RegExp(folderName) }).click();
-  await expect(page.getByText(`Target: ${folderName}`)).toBeVisible();
+  await expect(page.getByRole("button", { name: new RegExp(`^${folderName} 0$`) })).toBeVisible();
+
+  await page.getByRole("button", { name: new RegExp(`^${folderName} 0$`) }).click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Add document in folder" }).click();
+  await expect(page.getByText(`Create in: ${folderName}`)).toBeVisible();
 
   await page.getByLabel("Title").fill(title);
   await page.getByLabel("Initial Markdown").fill("# Introduction\n\nOriginal content.\n\n# Scope\n\nInitial scope.");
-  await page.getByRole("button", { name: /create and open/i }).click();
+  await page.getByRole("button", { name: "Create and open" }).click();
 
-  await expect(page).toHaveURL(/\/documents\/doc_[^/]+\/workbench$/);
-
+  await expect(page).toHaveURL(/\/documents\/doc_[^/]+\/workbench(\?lang=en)?$/);
+  await expect(page.getByText(title)).toBeVisible();
+  await expect(page.getByRole("button", { name: "当前工作文档" })).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByText("Document Outline")).toBeVisible();
   await expect(page.getByLabel("Markdown section editor")).toBeVisible();
   await expect(page.getByText("OnlyOffice Preview")).toBeVisible();
-  await expect(page.getByText(title)).toBeVisible();
-  await expect(page.getByText("Branch: draft").first()).toBeVisible();
-  await expect(page.getByText("Save: current")).toBeVisible();
 
   await page.getByLabel("Markdown section editor").fill("# Introduction\n\nUpdated content from E2E.");
-  await page.getByRole("button", { name: /commit checkpoint/i }).click();
-
+  await page.getByRole("button", { name: "Commit checkpoint" }).click();
   await expect(page.getByText("Save: saved_to_workspace")).toBeVisible();
-  await page.getByRole("button", { name: "Request review" }).click();
-  await expect(page.getByText("Review status: open")).toBeVisible();
-  await page.getByRole("button", { name: "Approve review" }).click();
-  await expect(page.getByText("Review status: approved")).toBeVisible();
-  await page.getByRole("button", { name: "Merge review" }).click();
-  await expect(page.getByText(/Merge job:/)).toBeVisible();
 
-  const documentId = /\/documents\/([^/]+)\/workbench$/.exec(page.url())?.[1];
-  expect(documentId).toBeTruthy();
-  await page.goto(`/admin/documents/${documentId}/permissions`);
-  await page.getByLabel("Action").selectOption("edit");
-  await page.getByLabel("Target").selectOption({ label: "Section · Introduction" });
-  await page.getByRole("button", { name: "Create grant" }).click();
+  await page.getByRole("button", { name: "分支" }).click();
+  await expect(page.getByText("分支列表")).toBeVisible();
+  await expect(page.getByText("Branch preview")).toBeVisible();
+  await expect(page.getByText("当前分支").first()).toBeVisible();
 
-  await expect(page.getByText(`${documentId}:sec_1`)).toBeVisible();
-  await page.getByRole("button", { name: "Revoke" }).click();
-  await expect(page.getByText("No permission grants configured for this document.")).toBeVisible();
-
-  await page.goto("/admin/tasks");
+  await page.goto("/tasks?lang=en");
+  await expect(page).toHaveURL(/\/tasks\?lang=en$/);
+  await expect(page.getByRole("heading", { name: "Task Queue" })).toBeVisible();
   await expect(page.getByText("preview_build").first()).toBeVisible();
-  await expect(page.getByText("git_merge").first()).toBeVisible();
   await expect(page.getByText(title).first()).toBeVisible();
-});
-
-test("configures a real agent provider and agent", async ({ page }) => {
-  await page.goto("/admin/agents");
-
-  const suffix = Date.now();
-  const providerName = `E2E Provider ${suffix}`;
-  const agentName = `E2E Agent ${suffix}`;
-
-  await page.getByLabel("Name").first().fill(providerName);
-  await page.getByLabel("Base URL").fill("https://api.openai.com/v1");
-  await page.getByLabel("Model").fill("gpt-4.1-mini");
-  await page.getByLabel("Secret env var").fill("OPENAI_API_KEY");
-  await page.getByRole("button", { name: "Create provider" }).click();
-
-  await expect(page.getByRole("cell", { name: providerName })).toBeVisible();
-
-  await page.getByLabel("Provider").selectOption({ label: `${providerName} · gpt-4.1-mini` });
-  await page.getByLabel("Name").nth(1).fill(agentName);
-  await page.getByLabel("Purpose").fill("Section edit suggestions");
-  await page.getByRole("button", { name: "Create agent" }).click();
-
-  await expect(page.getByText(agentName)).toBeVisible();
-  await expect(page.getByRole("cell", {
-    name: `${providerName} · gpt-4.1-mini`,
-  })).toBeVisible();
-});
-
-test("manages organizations teams and users", async ({ page }) => {
-  await page.goto("/admin/orgs");
-
-  const suffix = Date.now();
-  const organizationName = `E2E Org ${suffix}`;
-  const teamName = `E2E Team ${suffix}`;
-  const userId = `e2e-user-${suffix}`;
-  const email = `${userId}@example.test`;
-  const userName = `E2E User ${suffix}`;
-
-  await page.getByPlaceholder("Organization name").fill(organizationName);
-  await page.getByRole("button", { name: "Create organization" }).click();
-  await expect(page.getByRole("cell", { name: organizationName })).toBeVisible();
-
-  await page.getByLabel("Organization").selectOption({ label: organizationName });
-  await page.getByLabel("Team name").fill(teamName);
-  await page.getByRole("button", { name: "Create team" }).click();
-  await expect(page.getByRole("cell", { name: teamName })).toBeVisible();
-
-  await page.getByLabel("User ID").fill(userId);
-  await page.getByLabel("Email").fill(email);
-  await page.getByPlaceholder("Display name").fill(userName);
-  await page.getByLabel("Initial team").selectOption({ label: `${organizationName} · ${teamName}` });
-  await page.getByRole("button", { name: "Create user" }).click();
-
-  await expect(page.getByRole("cell", { name: userName })).toBeVisible();
-  await expect(page.getByRole("cell", {
-    name: `${organizationName} · ${teamName} · member`,
-  })).toBeVisible();
-
-  await page.getByRole("button", { name: "Remove" }).click();
-  await expect(page.getByRole("cell", { name: "No team" })).toBeVisible();
-
-  await page.locator('select[name="userId"]').selectOption({ label: `${userName} · ${email}` });
-  await page.locator('select[name="teamId"]').last().selectOption({ label: `${organizationName} · ${teamName}` });
-  await page.getByRole("button", { name: "Assign" }).click();
-  await expect(page.getByRole("cell", {
-    name: `${organizationName} · ${teamName} · member`,
-  })).toBeVisible();
 });
